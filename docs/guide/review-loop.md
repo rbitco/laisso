@@ -17,7 +17,8 @@ the Runner ends each of its PR comments with, so its own replies are never
 taken for Feedback.
 
 When the Round ends, Laisso records how each item was addressed (a resolved
-thread, a marked reply, a new push) and Flags:
+thread, a marked reply, a 👍 from the `gh` user on a top-level comment, a new
+push) and Flags:
 
 - `review.unaddressed` for what still stands,
 - `review.check_repeat` when the same check fails two Rounds running,

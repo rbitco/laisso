@@ -36,6 +36,8 @@ export interface PrComment {
   url: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The gh user reacted 👍 to it: on a top-level comment that addresses it as a marked reply would. Unset on comments the poll did not ask about. */
+  thumbsUp?: boolean;
 }
 
 export interface ReviewThread {
@@ -151,7 +153,7 @@ export function outstanding(facts: PrFacts, own: OwnMark): FeedbackItem[] {
   }
   const replies = repliesTo(facts.comments, own);
   for (const comment of facts.comments) {
-    if (own(comment.body) || replies.has(comment.id)) continue;
+    if (own(comment.body) || comment.thumbsUp || replies.has(comment.id)) continue;
     items.push({ kind: "comment", id: comment.id, name: null, url: comment.url, summary: `comment by ${comment.author}`, path: null, line: null, at: comment.updatedAt, head: null, body: comment.body.trim(), log: null, pr: facts.url });
   }
   if (facts.reviewDecision === "CHANGES_REQUESTED") {
@@ -165,14 +167,15 @@ export function outstanding(facts: PrFacts, own: OwnMark): FeedbackItem[] {
  * Which of Laisso's own marked comments answers which top-level comment: in
  * time order, each marked comment answers the oldest comment before it that
  * has no answer yet. One reply answers one comment; a reply to a later
- * comment never stands in for an earlier one.
+ * comment never stands in for an earlier one. A comment the gh user gave a 👍
+ * is answered already, so no reply is paired with it.
  */
 export function repliesTo(comments: PrComment[], own: OwnMark): Map<string, PrComment> {
   const answered = new Map<string, PrComment>();
   const open: PrComment[] = [];
   for (const comment of [...comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
     if (!own(comment.body)) {
-      open.push(comment);
+      if (!comment.thumbsUp) open.push(comment);
       continue;
     }
     const asked = open.shift();
@@ -232,6 +235,8 @@ export function addressedEvidence(item: FeedbackItem, facts: PrFacts, own: OwnMa
       return reply ? `resolved after reply ${reply.url ?? reply.id}` : "resolved";
     }
     case "comment": {
+      const comment = facts.comments.find((c) => c.id === item.id);
+      if (comment?.thumbsUp) return `👍 ${comment.url ?? comment.id}`;
       const reply = repliesTo(facts.comments, own).get(item.id);
       return reply ? `replied ${reply.url ?? reply.id}` : null;
     }
@@ -290,5 +295,6 @@ export function renderFeedback(prs: PrFeedback[], round: number, mark: string): 
   // A Round started on arrival by a Route may find nothing standing: the Route's instructions are its work.
   if (count === 0) lines.push("", "Nothing stands on the PR right now; work from the instructions above.");
   lines.push("", `Reply to each comment separately, and end every comment you post on the PR with this marker, on its own line: ${mark}`);
+  lines.push("A top-level comment that needs no answer, such as a bot's notice, can be addressed with a 👍 reaction instead of a reply.");
   return lines.join("\n");
 }

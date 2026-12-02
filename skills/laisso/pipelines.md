@@ -122,7 +122,9 @@ Round: one Session whose prompt lists what to address, grouped by PR, and the ma
 comment with. Comments by the logins under `review.ignore_authors`, or by
 the `gh` user with `review.ignore_self`, are not Feedback (see
 [config.md](config.md#review)). A thread counts as addressed once it has a marked reply and
-is resolved. The Stage finishes when every Owned PR has merged, or, when its artifact is
+is resolved. A top-level comment counts as addressed by a marked reply or by a 👍
+reaction from the `gh` user, so a bot's notice can be acknowledged without a
+comment; a 👍 you add yourself under that login counts too. The Stage finishes when every Owned PR has merged, or, when its artifact is
 a [check Action](#check-actions), once that check is met; `budget.rounds` caps the
 Rounds. The prompt should tell the Runner to reply with the marker, push,
 and resolve what it fixed, as the default Pipeline's `review` Stage does.

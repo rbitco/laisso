@@ -84,6 +84,14 @@ describe("addressedEvidence", () => {
     expect(addressedEvidence({ ...commentItem!, id: "11", at: at(2) }, later, own, null)).toBeNull();
   });
 
+  it("a comment the gh user gave a 👍 is addressed without a reply, and no reply is paired with it", () => {
+    const later = facts({ comments: [{ ...comment(10, "ci-bot", "Coverage 91%", 1), thumbsUp: true }, comment(11, "carol", "Rename", 2), comment(12, "bot", `done\n${mark}`, 4)] });
+    expect(outstanding(later, own)).toEqual([]);
+    expect(addressedEvidence(commentItem!, later, own, null)).toBe("👍 u/10");
+    // The marked reply answers carol's comment, not the bot's.
+    expect(addressedEvidence({ ...commentItem!, id: "11", at: at(2) }, later, own, null)).toBe("replied u/12");
+  });
+
   it("a verdict with no threads is addressed by a marked reply after it, not by default", () => {
     expect(addressedEvidence(verdictItem!, facts({ reviewDecision: "CHANGES_REQUESTED" }), own, null)).toBeNull();
     expect(addressedEvidence(verdictItem!, facts({ reviewDecision: "CHANGES_REQUESTED", comments: [comment(20, "bot", `done\n${mark}`, 4)] }), own, null)).toBe("replied u/20");
@@ -119,6 +127,7 @@ describe("renderFeedback", () => {
       "   > alice: Fix",
       "",
       `Reply to each comment separately, and end every comment you post on the PR with this marker, on its own line: ${mark}`,
+      "A top-level comment that needs no answer, such as a bot's notice, can be addressed with a 👍 reaction instead of a reply.",
     ].join("\n"));
   });
 
