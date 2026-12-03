@@ -230,3 +230,27 @@ Pull Requests page. It shows PRs whether or not Laisso made them; a PR
 links to the Ticket that owns it and to any Tickets that reference it. A PR
 List only shows; it never acts.
 _Avoid_: column, widget, lane, section, saved search
+
+**Settings**:
+The files in Laisso's home that a human edits: the config and the
+Pipeline files. They hold what Laisso should do, never what it has done.
+_Avoid_: config (one of the files), preferences, setup
+
+**Backup**:
+An archive a human asks for that holds chosen parts of Laisso's home:
+Settings, the Store, and Tickets' Session records. Its layout mirrors the
+home, so unpacking it over a stopped home restores it. A Ticket's worktree
+is never part of a Backup; its work lives on the Ticket's branch.
+_Avoid_: export, archive, dump, snapshot
+
+**Store Snapshot**:
+The copy of the Store that Laisso makes for itself before migrating it to
+a newer schema, kept only for the most recent few migrations. Not a Backup:
+no human asks for it, and Laisso deletes old ones.
+_Avoid_: backup, migration backup
+
+**Settings Repo**:
+A git repository outside Laisso's home that Laisso keeps a copy of the
+Settings in and commits to as they change, so a human has their history
+and can share them. Laisso never reads from it; Versions are unaffected.
+_Avoid_: config repo, dotfiles, home repo, Version history
