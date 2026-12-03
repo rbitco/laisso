@@ -2,11 +2,11 @@
 
 ### Issue tracker
 
-Issues are tracked as GitHub issues on `rbitco/laisso`, via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Development tickets live in Jira project `LASSO`, via the `acli` CLI. GitHub issues on `rbitco/laisso` are public intake only. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-The five canonical triage labels are used as-is as GitHub labels. See `docs/agents/triage-labels.md`.
+The five canonical triage labels are used as-is as labels on Jira tickets and GitHub issues. See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
