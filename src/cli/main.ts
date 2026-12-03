@@ -8,6 +8,7 @@ import { route } from "./route.ts";
 import { doctor } from "./doctor.ts";
 import { skill } from "./skill.ts";
 import { setup } from "./setup.ts";
+import { backup } from "./backup.ts";
 
 export const DEFAULT_PORT = 7433;
 
@@ -26,6 +27,7 @@ const USAGE = `usage:
   laisso route --clear            in an Action: drop the Route picked, so the Ticket walks forward
   laisso doctor              list the tools Laisso needs, whether each is found and logged in
   laisso skill install       copy the Laisso skills to where Claude Code and Codex look for skills
+  laisso backup [--out <path>]  zip the Settings (config.yaml and pipelines/) into a Backup
 options:
   --port <n>       port for the server, or the server to talk to
   --plain          laisso: plain log lines instead of the board, as when piped
@@ -39,7 +41,8 @@ options:
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked
   --dry-run        skill install: print what would be written, write nothing
-  --profile <n>    setup: the Agent Profile to run it under; default_profile otherwise`;
+  --profile <n>    setup: the Agent Profile to run it under; default_profile otherwise
+  --out <path>     backup: the file to write, or a directory for it; the current directory otherwise`;
 
 export async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
@@ -60,6 +63,7 @@ export async function main(argv: string[]): Promise<number> {
       clear: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       profile: { type: "string" },
+      out: { type: "string" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -102,6 +106,8 @@ export async function main(argv: string[]): Promise<number> {
       return doctor({ json: Boolean(values.json) });
     case "setup":
       return setup({ profile: typeof values.profile === "string" ? values.profile : undefined });
+    case "backup":
+      return backup({ out: typeof values.out === "string" ? values.out : undefined, json: Boolean(values.json) });
     case "skill":
       return skill({ action: rest[0], dryRun: Boolean(values["dry-run"]), json: Boolean(values.json) });
     default:

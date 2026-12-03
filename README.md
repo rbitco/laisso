@@ -87,6 +87,7 @@ The full glossary is [CONTEXT.md](CONTEXT.md).
 | `laisso pr link \| unlink \| list`   | manage the PRs linked to a Ticket                         |
 | `laisso doctor`                      | list the tools Laisso needs and whether each is ready     |
 | `laisso skill install`               | install the Laisso skills for Claude Code and Codex       |
+| `laisso backup [--out <path>]`       | zip `config.yaml` and the Pipelines into a Backup         |
 
 `laisso --help` lists every option.
 
