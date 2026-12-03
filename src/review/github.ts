@@ -157,10 +157,27 @@ export class PullRequests {
     ]);
     return {
       ...base,
-      comments: comments.map(restComment),
+      comments: await this.thumbsUp(ref, comments.map(restComment), comments),
       inline: inline.map(restComment),
       checks: asList((checks as { check_runs?: unknown }).check_runs).map(restCheck),
     };
+  }
+
+  /**
+   * The top-level comments with `thumbsUp` set where the gh user reacted 👍.
+   * Only a comment whose 👍 count is above zero is asked who reacted, so a PR
+   * with none costs nothing more.
+   */
+  private async thumbsUp(ref: PrRef, comments: PrComment[], raw: Record<string, unknown>[]): Promise<PrComment[]> {
+    const liked = new Set(raw.filter((c) => Number((c.reactions as Record<string, unknown> | undefined)?.["+1"] ?? 0) > 0).map((c) => String(c.id)));
+    if (!liked.size) return comments;
+    const me = (await this.viewer()).toLowerCase();
+    return Promise.all(comments.map(async (comment) => {
+      if (!liked.has(comment.id)) return comment;
+      const path = `repos/${ref.owner}/${ref.repo}/issues/comments/${comment.id}/reactions`;
+      const reactions = asList(await this.rest(`${ref.owner}/${ref.repo}#${ref.number} reactions ${comment.id}`, path, ["-f", "content=+1", "-f", "per_page=100"]));
+      return { ...comment, thumbsUp: reactions.some((r) => str((r.user as { login?: unknown } | undefined)?.login, "").toLowerCase() === me) };
+    }));
   }
 
   /** A list read a hundred at a time until a page comes back short. */

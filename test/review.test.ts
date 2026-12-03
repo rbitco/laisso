@@ -341,6 +341,7 @@ describe("several Owned PRs", () => {
       "   > alice: Use a Set.",
       "",
       `Reply to each comment separately, and end every comment you post on the PR with this marker, on its own line: ${marker(ticket.id, 1)}`,
+      "A top-level comment that needs no answer, such as a bot's notice, can be addressed with a 👍 reaction instead of a reply.",
     ].join("\n"));
     expect(call!.env).toMatchObject({ LAISSO_ROUND: "1", LAISSO_MARKER: marker(ticket.id, 1) });
 
