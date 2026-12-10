@@ -171,6 +171,15 @@ non-empty line of output. It changes while the Session runs and is kept
 after it ends, beside the Outcome's final message, which may differ.
 _Avoid_: last output, status line, stdout
 
+**Event**:
+Something that happened to a Ticket, which Laisso announces to whoever is
+listening: the Ticket arrived at a Stage, began or stopped needing
+Attention, ended a Session, or was intaken, done, or Abandoned. An Event
+is told once to those listening at that moment and never kept. Listening
+changes nothing about a Ticket; a step that should hold or steer a Ticket
+belongs in its Pipeline as an Action.
+_Avoid_: hook, webhook, notification, signal, message
+
 **Owned PR**:
 A pull request that carries a Ticket's own work. Laisso polls it for
 Feedback, runs Rounds on it, and waits for it to merge. A Ticket may have
