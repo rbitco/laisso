@@ -107,11 +107,13 @@ export class Actions {
       return `started ${stage.name}`;
     }
     const messages = new LatestMessageTracker(actionLine);
-    const command = runCommand(action, ticket.worktree, actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage.name, row.id, stage.with), (chunk) => {
-      writeSync(fd, chunk);
-      this.deps.stdoutWritten?.(ticket.id, id);
-      const message = messages.feed(chunk);
-      if (message !== null) sessions.setLatestMessage(id, message);
+    const command = runCommand(action, ticket.worktree, actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage.name, row.id, stage.with), {
+      onOutput: (chunk) => {
+        writeSync(fd, chunk);
+        this.deps.stdoutWritten?.(ticket.id, id);
+        const message = messages.feed(chunk);
+        if (message !== null) sessions.setLatestMessage(id, message);
+      },
     });
     const done = command.done.then(({ code, killed, spawnError, tail }) => {
       closeSync(fd);

@@ -38,6 +38,8 @@ names come from Laisso code.
 - Exit 0 succeeds and the Ticket advances; non-zero Flags like any failed
   Session. Output is kept as the Session's stdout and its last line is
   the final message. A command past its timeout is killed and fails.
+  The timeout counts only time the machine is awake, so a laptop sleep
+  in the middle of a command does not use it up (LASSO-260).
 - Saving a Pipeline and Intake check only that each action Stage names
   an Action the repo has and supplies its params. Whether a status
   exists on the board is found out when the Action runs, not at Intake.

@@ -182,7 +182,7 @@ repos: {}
 actions: {}
 #  notify:
 #    params: [channel]        # a Stage supplies these under with:, as LAISSO_CHANNEL
-#    timeout: 60s             # killed and Flagged after this long
+#    timeout: 60s             # killed and Flagged after this long awake; sleep does not count
 #    run: echo "$LAISSO_REFERENCE is at $LAISSO_STAGE" >> ~/laisso-$LAISSO_CHANNEL.log
 
 # Agent Profiles: the Runner a Stage runs under, and how. A Stage names one
