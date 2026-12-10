@@ -4,6 +4,7 @@ import type { ActionConfig, Config } from "../server/config.ts";
 import type { TicketRow } from "../store/tickets.ts";
 import { ownedOf, type PrLinkRow } from "../store/links.ts";
 import { withLegacyNames } from "../legacy.ts";
+import { awakeClock, awakeTimeout, type AwakeTime } from "../awake.ts";
 
 const KILL_GRACE_MS = 5000;
 /** How much of a command's latest output is kept in memory to find its last line. */
@@ -28,9 +29,10 @@ export interface RunningCommand {
 /**
  * Run an Action's command (ADR 0010) in a shell, in `cwd`, with `env` added
  * to Laisso's own. It is killed, process group and all, past the Action's
- * timeout. Every chunk of output goes to `onOutput` as it arrives.
+ * timeout, counted in awake time so a laptop sleep does not use it up
+ * (LASSO-260). Every chunk of output goes to `onOutput` as it arrives.
  */
-export function runCommand(action: ActionConfig, cwd: string, env: Record<string, string>, onOutput?: (chunk: Buffer) => void): RunningCommand {
+export function runCommand(action: ActionConfig, cwd: string, env: Record<string, string>, onOutput?: (chunk: Buffer) => void, clock: AwakeTime = awakeClock()): RunningCommand {
   const child = spawn(process.env.SHELL || "/bin/sh", ["-c", action.run], { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let killed: "timeout" | "shutdown" | null = null;
   let tail = "";
@@ -47,7 +49,7 @@ export function runCommand(action: ActionConfig, cwd: string, env: Record<string
     signal("SIGTERM");
     setTimeout(() => signal("SIGKILL"), KILL_GRACE_MS).unref();
   };
-  const timer = setTimeout(() => kill("timeout"), parseDuration(action.timeout));
+  const timer = awakeTimeout(() => kill("timeout"), parseDuration(action.timeout), clock);
   const write = (chunk: Buffer) => {
     tail = (tail + chunk.toString()).slice(-TAIL_BYTES);
     onOutput?.(chunk);
@@ -58,7 +60,7 @@ export function runCommand(action: ActionConfig, cwd: string, env: Record<string
   child.on("error", (error) => (spawnError = error.message));
   const done = new Promise<CommandEnd>((resolve) => {
     child.on("close", (code) => {
-      clearTimeout(timer);
+      timer.clear();
       resolve({ code, killed, spawnError, tail });
     });
   });
