@@ -30,9 +30,15 @@ export interface RunningCommand {
  * Run an Action's command (ADR 0010) in a shell, in `cwd`, with `env` added
  * to Laisso's own. It is killed, process group and all, past the Action's
  * timeout, counted in awake time so a laptop sleep does not use it up
- * (LASSO-260). Every chunk of output goes to `onOutput` as it arrives.
+ * (LASSO-260). Every chunk of output goes to `onOutput` as it arrives;
+ * `clock` replaces the process's AwakeClock (tests).
  */
-export function runCommand(action: ActionConfig, cwd: string, env: Record<string, string>, onOutput?: (chunk: Buffer) => void, clock: AwakeTime = awakeClock()): RunningCommand {
+export function runCommand(
+  action: ActionConfig,
+  cwd: string,
+  env: Record<string, string>,
+  { onOutput, clock = awakeClock() }: { onOutput?: (chunk: Buffer) => void; clock?: AwakeTime } = {},
+): RunningCommand {
   const child = spawn(process.env.SHELL || "/bin/sh", ["-c", action.run], { cwd, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
   let killed: "timeout" | "shutdown" | null = null;
   let tail = "";

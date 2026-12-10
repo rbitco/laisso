@@ -2,15 +2,20 @@ import { performance } from "node:perf_hooks";
 
 /** How often the shared AwakeClock beats. */
 export const BEAT_MS = 1000;
-/** The most one gap between beats counts as awake; a longer gap means the machine slept. */
-export const MAX_AWAKE_GAP_MS = 10_000;
+/**
+ * The most one gap between beats counts as awake. Beats come every BEAT_MS
+ * while the machine is awake, so a longer gap means it slept. Kept to two
+ * beats so a sleep adds next to nothing to a timeout, even over many wakes.
+ */
+export const MAX_AWAKE_GAP_MS = 2 * BEAT_MS;
 
 /** Anything that says how many milliseconds the machine has been awake. */
 export interface AwakeTime {
   now(): number;
 }
 
-const awakePart = (gap: number) => Math.min(Math.max(gap, 0), MAX_AWAKE_GAP_MS);
+/** The part of a gap between beats that counts as awake: none of a backwards step, at most MAX_AWAKE_GAP_MS. */
+const countedGap = (gap: number) => Math.min(Math.max(gap, 0), MAX_AWAKE_GAP_MS);
 
 /**
  * Counts the time the machine is awake (LASSO-260). On macOS, Node's timers
@@ -24,7 +29,6 @@ const awakePart = (gap: number) => Math.min(Math.max(gap, 0), MAX_AWAKE_GAP_MS);
 export class AwakeClock implements AwakeTime {
   private awake = 0;
   private last: number;
-  private timer: NodeJS.Timeout | null = null;
   private readonly wallNow: () => number;
 
   /** `wallNow` reads the clock that runs through sleep; `beat: false` leaves the beats to the caller (tests). */
@@ -34,26 +38,18 @@ export class AwakeClock implements AwakeTime {
   ) {
     this.wallNow = wallNow;
     this.last = wallNow();
-    if (options.beat !== false) {
-      this.timer = setInterval(() => this.beat(), BEAT_MS);
-      this.timer.unref();
-    }
+    if (options.beat !== false) setInterval(() => this.beat(), BEAT_MS).unref();
   }
 
   beat(): void {
     const t = this.wallNow();
-    this.awake += awakePart(t - this.last);
+    this.awake += countedGap(t - this.last);
     this.last = t;
   }
 
   /** Awake milliseconds so far, counting the time since the last beat the same way, since a timer can fire on wake before the late beat does. */
   now(): number {
-    return this.awake + awakePart(this.wallNow() - this.last);
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    return this.awake + countedGap(this.wallNow() - this.last);
   }
 }
 
