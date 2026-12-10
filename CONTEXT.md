@@ -23,6 +23,15 @@ The act of turning a tracker reference or a prompt into a Ticket bound to a
 repo, a Pipeline, and a branch in its own worktree.
 _Avoid_: import, add, create ticket, onboard
 
+**Target Branch**:
+The branch a Ticket's work starts from and its Owned PRs ask to merge
+into: the repo's default branch unless a human names another, such as an
+epic branch or another Ticket's branch. It may change only until the
+Ticket's first Stage starts. Pointing one Ticket at another's
+branch stacks their work; Laisso does nothing further to keep a stack in
+step.
+_Avoid_: base, base branch, destination branch, parent branch
+
 **Stage**:
 One named step in a Ticket's journey, defined by its Pipeline: either a
 prompt run by a Runner, with or without a human present, an Action Laisso
@@ -88,6 +97,21 @@ slot is held by a running headless Session. Queued Tickets start oldest
 first as slots free. Only running headless Sessions hold a slot, so a
 Flagged Ticket or a human Stage never keeps the line from moving.
 _Avoid_: pending, waiting, blocked, backlogged
+
+**Prerequisite**:
+Another Ticket that must reach a named point before this Ticket may start
+one of its Stages: a Stage of the other Ticket's Pipeline, done, or with
+every Owned PR merged. It gates the first Stage unless it names a later
+one, so earlier Stages can run against work still under way. Once met, a
+Prerequisite stays met, even if either Ticket later Routes backward. A
+Prerequisite that is Abandoned Flags the Tickets that need it.
+_Avoid_: dependency, blocker, predecessor, link
+
+**Gated**:
+The displayed state of a Ticket whose next Stage waits on a Prerequisite
+not yet met. It holds no slot and needs no human; Laisso rechecks each
+Tick and starts the Stage once every Prerequisite on it is met.
+_Avoid_: blocked, waiting, pending, held
 
 **Ledger**:
 The dashboard's list of active Tickets, ordered so that whatever needs
