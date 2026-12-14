@@ -341,6 +341,76 @@ describe("a Prerequisite that is Abandoned", () => {
     expect(skipped.prerequisites).toEqual([]);
   });
 
+  it("is waived by Mark done, which finishes the first Stage on a refreshed branch", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Gated", "work", [short(a.id)]);
+    await pull(laisso, a.id, "abandon");
+    const done = await pull(laisso, b.id, "done", { override: true });
+    expect(done.flag).toBeNull();
+    expect(done.state).toBe("done");
+    expect(done.prerequisites).toEqual([]);
+    expect(laisso.stdout()).toContain("prerequisite.waived");
+    expect(laisso.stdout()).toMatch(/gate\.branch_(refreshed|kept)/);
+  });
+
+  it("clears the Flag on Skip but stays Gated at the same Stage on another unmet Prerequisite", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "solo");
+    const d = await admit(laisso, "Other", "solo");
+    const b = await admit(laisso, "Gated", "work", [short(a.id), `${short(d.id)}@done`]);
+    await pull(laisso, a.id, "abandon");
+    const skipped = await pull(laisso, b.id, "skip");
+    expect(skipped.flag).toBeNull();
+    expect(skipped.state).toBe("active");
+    expect(skipped.stage.name).toBe("implement");
+    expect(skipped.display).toMatchObject({ state: "gated", why: `waits on ${short(d.id)} (done)` });
+    expect(skipped.prerequisites.map((p) => p.id)).toEqual([d.id]);
+    expect(await checkNow(laisso)).toEqual([]);
+  });
+
+  it("clears the Flag on Mark done but stays Gated on another unmet Prerequisite", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "solo");
+    const d = await admit(laisso, "Other", "solo");
+    const b = await admit(laisso, "Gated", "work", [short(a.id), `${short(d.id)}@done`]);
+    await pull(laisso, a.id, "abandon");
+    const done = await pull(laisso, b.id, "done", { override: true });
+    expect(done.flag).toBeNull();
+    expect(done.state).toBe("active");
+    expect(done.stage.name).toBe("implement");
+    expect(done.display.state).toBe("gated");
+    expect(done.prerequisites.map((p) => p.id)).toEqual([d.id]);
+  });
+
+  it("is waived by Send, which starts the target Stage on a refreshed branch", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Gated", "work", [short(a.id)]);
+    await pull(laisso, a.id, "abandon");
+    const sent = await pull(laisso, b.id, "send", { stage: "implement" });
+    expect(sent.flag).toBeNull();
+    expect(sent.prerequisites).toEqual([]);
+    expect(sent.display.state).not.toBe("gated");
+    await waitFor(async () => ((await detailOf(laisso, b.id)).sessions.length === 1 ? true : null), "the implement Session");
+    expect(laisso.stdout()).toContain("prerequisite.waived");
+    expect(laisso.stdout()).toMatch(/gate\.branch_(refreshed|kept)/);
+  });
+
+  it("is waived by Send, which leaves the Ticket Gated at the target on another unmet Prerequisite", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "solo");
+    const d = await admit(laisso, "Other", "solo");
+    const b = await admit(laisso, "Gated", "work", [short(a.id), `${short(d.id)}@done`]);
+    await pull(laisso, a.id, "abandon");
+    const sent = await pull(laisso, b.id, "send", { stage: "implement" });
+    expect(sent.flag).toBeNull();
+    expect(sent.display).toMatchObject({ state: "gated", why: `waits on ${short(d.id)} (done)` });
+    expect(sent.prerequisites.map((p) => p.id)).toEqual([d.id]);
+    expect(await checkNow(laisso)).toEqual([]);
+    expect((await detailOf(laisso, b.id)).sessions).toEqual([]);
+  });
+
   it("is kept when the exit is refused", async () => {
     const { laisso } = await laissoWith();
     const a = await admit(laisso, "Prereq", "solo");

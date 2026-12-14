@@ -27,7 +27,7 @@ export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold"
 /**
  * A Ticket's Prerequisites (LASSO-263). A Ticket is Gated while it is active
  * and any of its Prerequisites is unmet. `meet` stamps a row once; nothing
- * clears it, so a met Prerequisite never re-gates. `drop` removes one outright.
+ * clears it, so a met Prerequisite never re-gates. `remove` deletes one outright.
  */
 export class Prerequisites {
   private db: DatabaseSync;
@@ -89,7 +89,7 @@ export class Prerequisites {
   }
 
   /** Remove one Prerequisite from a Ticket, as a human waiving it does. True when there was one. */
-  drop(ticket: string, prerequisite: string): boolean {
+  remove(ticket: string, prerequisite: string): boolean {
     const done = this.db.prepare(`DELETE FROM prerequisites WHERE ticket = ? AND prerequisite = ?`).run(ticket, prerequisite);
     if (done.changes) this.changed(ticket);
     return done.changes > 0;

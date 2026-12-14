@@ -125,10 +125,10 @@ describe("the Prerequisites store", () => {
     expect(prerequisites.waitingOn("A").map((r) => r.ticket)).toEqual(["B", "E"]);
 
     changed.length = 0;
-    expect(prerequisites.drop("B", "A")).toBe(true);
+    expect(prerequisites.remove("B", "A")).toBe(true);
     expect(changed).toEqual(["B"]);
     expect(prerequisites.forTicket("B").map((r) => r.prerequisite)).toEqual(["D"]);
-    expect(prerequisites.drop("B", "A")).toBe(false);
+    expect(prerequisites.remove("B", "A")).toBe(false);
     expect(prerequisites.waitingOn("A").map((r) => r.ticket)).toEqual(["E"]);
   });
 
