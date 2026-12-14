@@ -257,7 +257,8 @@ export class Exits {
    */
   private async cleared(ticket: TicketRow, exit: string, act: (cleared: TicketRow) => Promise<unknown>): Promise<TicketRow> {
     const { progress, tickets } = this.deps;
-    if (await progress.waiveAbandoned(tickets.get(ticket.id) ?? ticket)) return progress.stillGated(ticket.id, exit);
+    // waiveAbandoned refuses if the Ticket changed during its refresh; unflag below also refuses a cleared Flag.
+    if ((await progress.waiveAbandoned(tickets.get(ticket.id) ?? ticket)).still) return progress.stillGated(ticket.id, exit);
     const cleared = progress.unflag(ticket.id, exit);
     try {
       await act(cleared);

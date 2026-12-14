@@ -390,10 +390,7 @@ export class Progress {
     if (route && route.to !== target.name) throw new TriggerError(`Route ${request.route} goes to ${route.to}, not ${target.name}`);
     const overridden = this.deps.visits.current(ticket.id)?.picked_route ?? null;
     // Sent from a Flag, Abandoned Prerequisites are waived too; any other still unmet keeps the Ticket Gated at the target.
-    if (ticket.flagged_at) {
-      await this.waiveAbandoned(ticket);
-      ticket = this.afterWaiver(ticket);
-    }
+    if (ticket.flagged_at) ticket = (await this.waiveAbandoned(ticket)).ticket;
     this.endHumanSessions(ticket);
     const now = new Date().toISOString();
     const arrival = { stage: target.name, arrived_by: "send" as const, route: request.route, chosen_by: "human" as const, text: route ? (route.replace ?? route.append ?? null) : null, note: request.note, replaces: route?.replace !== undefined };
@@ -479,8 +476,9 @@ export class Progress {
     let fresh = this.deps.tickets.get(ticket.id)!;
     if (fresh.stage !== stage.name) throw new TriggerError(`${stage.name} already finished`);
     if (fresh.flagged_at) {
-      if (await this.waiveAbandoned(fresh)) return this.stillGated(fresh.id, "done");
-      fresh = this.afterWaiver(fresh);
+      const waiver = await this.waiveAbandoned(fresh);
+      if (waiver.still) return this.stillGated(fresh.id, "done");
+      fresh = waiver.ticket;
     }
     this.endHumanSessions(fresh);
     const visit = this.deps.visits.current(fresh.id);
@@ -518,8 +516,9 @@ export class Progress {
   async skip(ticket: TicketRow): Promise<TicketRow> {
     const stage = this.skipStage(ticket);
     if (ticket.flagged_at) {
-      if (await this.waiveAbandoned(ticket)) return this.stillGated(ticket.id, "skip");
-      ticket = this.afterWaiver(ticket);
+      const waiver = await this.waiveAbandoned(ticket);
+      if (waiver.still) return this.stillGated(ticket.id, "skip");
+      ticket = waiver.ticket;
     }
     const declined = ticket.flagged_at ? null : this.heldRoute(ticket, stage);
     this.endHumanSessions(ticket);
@@ -543,6 +542,9 @@ export class Progress {
     const waiting = this.deps.prerequisites.waitingOn(ticket.id);
     const met = waiting.filter((row) => isMet(ticket, row.threshold, links));
     for (const row of met) await this.meetOnAbandon(row.ticket, ticket.id, row.threshold);
+    // meetOnAbandon may await a refresh; a second Abandon that landed meanwhile is not run twice.
+    const after = met.length ? this.deps.tickets.get(ticket.id)! : ticket;
+    if (after.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is already ${after.state}`);
     const now = new Date().toISOString();
     const abandoned = this.deps.tickets.update(ticket.id, { state: "abandoned", ended_at: now, holding_since: null, runnable_since: null, ...unflagPatch(ticket, now) });
     this.endHumanSessions(abandoned, "abandon");
@@ -598,26 +600,32 @@ export class Progress {
    * Clearing a Flag waives the Ticket's Abandoned Prerequisites: their rows go, as if the human had removed them.
    * Whatever the Flag's reason, so no exit can leave a Ticket Gated on a Ticket that will never get there. When
    * nothing is left unmet, the untouched branch is brought up to its base first, as the Gate does when it opens.
-   * Call it after the exit's own checks pass, while the Ticket is still Flagged. True when the Ticket is still Gated.
+   * Call it after the exit's own checks pass, while the Ticket is still Flagged. `still` is true when the Ticket is
+   * still Gated; `ticket` is the Ticket as it is now. If another Trigger moved it on or cleared its Flag during the
+   * refresh, this throws before anything is waived, so the exit is refused whole.
    */
-  async waiveAbandoned(ticket: TicketRow): Promise<boolean> {
+  async waiveAbandoned(ticket: TicketRow): Promise<{ still: boolean; ticket: TicketRow }> {
     const waived = this.abandonedPrerequisites(ticket);
-    if (!waived.length) return this.gated(ticket);
+    if (!waived.length) return { still: this.gated(ticket), ticket };
     const gone = new Set(waived.map((t) => t.id));
     const still = this.deps.prerequisites.unmet(ticket.id).some((row) => !gone.has(row.prerequisite));
-    if (!still) await refreshBranch(ticket, this.deps.log, this.deps.refresh);
-    for (const of of this.abandonedPrerequisites(ticket)) {
-      this.deps.prerequisites.remove(ticket.id, of.id);
-      this.deps.log.info("prerequisite.waived", { ticket: ticket.id, prerequisite: of.id });
+    let fresh = ticket;
+    if (!still) {
+      await refreshBranch(ticket, this.deps.log, this.deps.refresh);
+      fresh = this.unchanged(ticket);
     }
-    return still;
+    for (const abandoned of this.abandonedPrerequisites(fresh)) {
+      this.deps.prerequisites.remove(fresh.id, abandoned.id);
+      this.deps.log.info("prerequisite.waived", { ticket: fresh.id, prerequisite: abandoned.id });
+    }
+    return { still, ticket: fresh };
   }
 
   /**
-   * The Ticket re-read after the waiver awaited its branch refresh. Another Trigger that landed meanwhile and moved
-   * it on, or cleared its Flag, is not followed by this one.
+   * The Ticket re-read after an await. Another Trigger that landed meanwhile and moved it on, ended it, or changed
+   * its Flag is not followed by this one.
    */
-  private afterWaiver(ticket: TicketRow): TicketRow {
+  private unchanged(ticket: TicketRow): TicketRow {
     const fresh = this.deps.tickets.get(ticket.id)!;
     if (fresh.state !== "active" || fresh.stage !== ticket.stage || fresh.flagged_at !== ticket.flagged_at) {
       throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} changed while its branch was refreshed; nothing was done`);
