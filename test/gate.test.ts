@@ -319,7 +319,13 @@ describe("a stage threshold", () => {
     // A Prerequisite already met is left alone.
     expect((await detailOf(laisso, c.id)).flag).toBeNull();
     // Nothing but clearing the Flag or Abandon acts on it.
-    expect(await refused(laisso, `/api/tickets/${b.id}/skip`, {})).toBe(`Ticket ${short(b.id)} is Gated: waits on ${short(a.id)} (stage review)`);
+    const gatedError = `Ticket ${short(b.id)} is Gated: waits on ${short(a.id)} (stage review)`;
+    expect(await refused(laisso, `/api/tickets/${b.id}/skip`, {})).toBe(gatedError);
+    expect(await refused(laisso, `/api/tickets/${b.id}/send`, { stage: "work" })).toBe(gatedError);
+    for (const trigger of ["done", "start", "terminal"]) {
+      expect(await refused(laisso, `/api/tickets/${b.id}/${trigger}`, {})).toMatch(/is (Gated|Flagged)/);
+    }
+    expect((await detailOf(laisso, b.id)).flag).not.toBeNull();
 
     // The other Ticket goes done: the Gate passes over the Flagged Ticket.
     await pull(laisso, a.id, "done");

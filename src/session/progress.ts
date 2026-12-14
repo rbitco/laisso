@@ -368,7 +368,7 @@ export class Progress {
    */
   send(ticket: TicketRow, request: SendRequest): TicketRow {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
-    if (!ticket.flagged_at) this.notGated(ticket);
+    this.notGated(ticket);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
     const running = this.deps.sessions.running(ticket.id).find((s) => s.mode !== "terminal");
