@@ -5,6 +5,7 @@ import { add } from "./add.ts";
 import { check } from "./check.ts";
 import { pr as prCommand } from "./pr.ts";
 import { route } from "./route.ts";
+import { target } from "./target.ts";
 import { doctor } from "./doctor.ts";
 import { skill } from "./skill.ts";
 import { setup } from "./setup.ts";
@@ -21,6 +22,8 @@ const USAGE = `usage:
                             start the Ticket from that branch and open its PRs against it
   laisso add <ref | prompt> --after <ticket>[@merged|@done]
                             hold its first Stage until that Ticket's PRs merge (or it is done)
+  laisso target <ticket> <branch>
+                            change a Ticket's Target Branch before its first Stage starts
   laisso status [ticket]     print the Ledger, or one Ticket's detail
   laisso check [ticket]      run a tick now and print what changed
   laisso pr link <pr> [ticket]    link a PR to a Ticket (URL, owner/repo#N, #N or N)
@@ -96,6 +99,8 @@ export async function main(argv: string[]): Promise<number> {
         target: typeof values.target === "string" ? values.target : undefined,
         after: Array.isArray(values.after) ? values.after.filter((a): a is string => typeof a === "string") : [],
       });
+    case "target":
+      return target({ portFlag, ticket: rest[0], branch: rest[1], json: Boolean(values.json) });
     case "status":
       return status({ portFlag, json: Boolean(values.json), all: Boolean(values.all), ticket: rest[0] });
     case "check":

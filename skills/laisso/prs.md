@@ -57,6 +57,22 @@ dashboard's Target Branch field, such as an epic branch or another Ticket's
 branch. The branch must exist on origin or locally; origin's copy wins when
 both do.
 
+A human can change it after Intake with `laisso target <ticket> <branch>` or
+Change target on the Ticket page, until the Ticket's first Stage starts.
+Naming the repo's default branch goes back to it. The Ticket's branch is
+reset to start from the new Target Branch, so the change is refused when:
+
+- the first Stage has started: it has a Session, its check has run, or the
+  Ticket has moved on, ended or been Abandoned. Flagged and holding Tickets
+  can still change;
+- the Ticket's branch has commits of its own, or is on origin;
+- the worktree has uncommitted changes to tracked files (untracked files,
+  such as `.laisso/`, are kept);
+- the branch is unknown or invalid, as at Intake.
+
+Inside a Session the Target Branch is already fixed, so an agent never
+changes it.
+
 Every Session's preamble names it and `$LAISSO_BASE` holds it, so open each
 PR against it: `gh pr create --base "$LAISSO_BASE"`. Laisso does nothing
 further to keep stacked Tickets in step.

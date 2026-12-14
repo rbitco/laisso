@@ -169,6 +169,46 @@ function NameEditor({ ticket: t, done, refresh }: { ticket: TicketDetail; done: 
 }
 
 /**
+ * The Target Branch, edited in place while it can still change (before the first Stage starts): Enter or Save moves
+ * the Ticket's branch to start from it, Escape or Cancel leaves it, and an empty value means the repo's default
+ * branch. A refusal is shown under the field, which stays open to try another.
+ */
+function TargetEditor({ ticket: t, done, refresh }: { ticket: TicketDetail; done: () => void; refresh: () => Promise<void> }) {
+  const [value, setValue] = useState(t.targetBranch ?? "");
+  const [saving, setSaving] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    setSaving(true);
+    setRefusal(null);
+    try {
+      await api(`/api/tickets/${t.id}/target`, { method: "PUT", body: JSON.stringify({ target: value.trim() || null }) });
+      await refresh();
+      done();
+    } catch (error) {
+      setRefusal(message(error));
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="name-editor" data-role="target-editor" onSubmit={save} onKeyDown={(ev) => ev.key === "Escape" && done()}>
+      <input aria-label="Target Branch" autoFocus value={value} disabled={saving} placeholder="the repo's default branch" onChange={(ev) => setValue(ev.target.value)} />
+      <button type="submit" className={"sm primary" + (saving ? " busy" : "")} disabled={saving}>
+        Save
+      </button>
+      <button type="button" className="sm" disabled={saving} onClick={done}>
+        Cancel
+      </button>
+      {refusal && (
+        <span className="refusal" role="alert" data-role="target-refusal">
+          {refusal}
+        </span>
+      )}
+    </form>
+  );
+}
+
+/**
  * One Ticket's page; it is drawn afresh for each Ticket, so nothing typed or armed on one carries to another. The
  * selection lives in the hash, so a reload keeps it and a Session can be linked; choosing a Stage or a Session moves it.
  */
@@ -283,10 +323,14 @@ function Viewing({ ticket: t, shown, back }: { ticket: TicketDetail; shown: Show
 
 /**
  * The name and reference, repo, branch (and Target Branch, when set) and PR count over the title and why; the pill, then the levers unless the Flag
- * box has them. Rename edits the name in place.
+ * box has them. Rename edits the name in place. Until the first Stage starts the Target Branch is always shown, the
+ * default included, with Change target to edit it in place.
  */
 function TitleBar({ ticket: t, refresh, children }: { ticket: TicketDetail; refresh: () => Promise<void>; children: ReactNode }) {
   const [naming, setNaming] = useState(false);
+  const [targeting, setTargeting] = useState(false);
+  const changeable = t.targetLocked === null;
+  const target = t.targetBranch ? " → " + t.targetBranch : changeable ? " → default" : "";
   const id = t.reference || t.shortId;
   return (
     <div className="titlebar" data-role="titlebar">
@@ -303,7 +347,18 @@ function TitleBar({ ticket: t, refresh, children }: { ticket: TicketDetail; refr
           )}
           {t.name && !naming && " · "}
           {/* A Target Branch other than the repo's default shows where the Ticket's PRs go. */}
-          <span>{id + " · " + t.repo + " · " + t.branch + (t.targetBranch ? " → " + t.targetBranch : "")}</span>
+          <span data-role="branches">{id + " · " + t.repo + " · " + t.branch + target}</span>
+          {changeable &&
+            (targeting ? (
+              <TargetEditor ticket={t} done={() => setTargeting(false)} refresh={refresh} />
+            ) : (
+              <>
+                {" "}
+                <button type="button" className="rename" data-role="change-target" onClick={() => setTargeting(true)}>
+                  Change target
+                </button>
+              </>
+            ))}
           <PrCount ticket={t} />
           {!naming && (
             <>

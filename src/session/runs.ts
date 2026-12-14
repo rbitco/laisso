@@ -48,6 +48,8 @@ export interface RunsDeps {
   stdoutWritten?: (ticket: string, session: string) => void;
   /** Hears a Session end outside shutdown, once its Ticket has advanced or Flagged, so the next Stage need not wait for the timer. */
   ended?: () => void;
+  /** Whether the Ticket's Target Branch is being changed; the tick starts nothing on it meanwhile. */
+  busy?: (ticket: string) => boolean;
 }
 
 /** Laisso's verdict on an ended Session: the Stage is done, waits for more Feedback (a Round), or Flags; `retry: false` Flags even with attempts left. */
@@ -115,7 +117,8 @@ export class Runs {
       if (this.deps.queue.freeSlots() <= 0) break;
       // A human may have moved the Ticket while an earlier launch awaited (a Skip, say): start only what is still due.
       const fresh = this.deps.tickets.get(ticket.id);
-      if (!fresh || fresh.state !== "active" || fresh.stage !== stage.name || fresh.holding_since || fresh.flagged_at) continue;
+      // Nor while its Target Branch is being changed, or once it has changed since `base` was read: the next tick starts it on the moved branch.
+      if (!fresh || fresh.state !== "active" || fresh.stage !== stage.name || fresh.holding_since || fresh.flagged_at || this.deps.busy?.(ticket.id) || fresh.target_branch !== ticket.target_branch) continue;
       changes.push({ ticket: ticket.id, summary: await this.launch(ticket, pipeline, stage, "auto", base) });
     }
     return changes;
@@ -133,6 +136,8 @@ export class Runs {
     // A repeating Stage runs only as a Round; with none due and none to re-run it waits for the PR.
     const plan = stage.repeat ? this.deps.review.plan(ticket, stage) : null;
     if (stage.repeat && !plan) return `${stage.name}: nothing to address; the PR is polled each tick`;
+    // A human's Retry or Resume that began before a Target Branch change did: the next tick starts it on the moved branch.
+    if (this.deps.busy?.(ticket.id)) return `${stage.name}: waits while the Target Branch changes`;
     const refusal = this.deps.budgets.refusal(ticket, pipeline, stage);
     if (refusal) {
       await this.deps.progress.flag(ticket.id, refusal.reason, refusal.detail);

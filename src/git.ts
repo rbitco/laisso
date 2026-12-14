@@ -183,6 +183,27 @@ export class Git {
     return "refreshed";
   }
 
+  /** Whether the checkout has uncommitted changes to tracked files; untracked files don't count. */
+  async dirty(): Promise<boolean> {
+    return (await this.exec(["status", "--porcelain", "--untracked-files=no"])) !== "";
+  }
+
+  /** How many commits `to` has that `from` lacks. */
+  async countBetween(from: string, to: string = "HEAD"): Promise<number> {
+    return Number(await this.exec(["rev-list", "--count", `${from}..${to}`]));
+  }
+
+  /** Point the checked-out branch at `ref`, tracked files and all; untracked files are left alone. */
+  async resetHard(ref: string): Promise<void> {
+    await this.exec(["reset", "--quiet", "--hard", ref]);
+  }
+
+  /** Set the checked-out branch's upstream to a remote-tracking `ref`, or with null drop it; none to drop is fine. */
+  async setUpstream(ref: string | null): Promise<void> {
+    if (ref) await this.exec(["branch", "--quiet", `--set-upstream-to=${ref}`]);
+    else await this.exec(["branch", "--unset-upstream"]).catch(() => undefined);
+  }
+
   push(dir: string, branch: string): Promise<string> {
     return this.exec(["push", "--quiet", "origin", branch], dir);
   }

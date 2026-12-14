@@ -34,6 +34,8 @@ export interface TerminalDeps {
   flag: (ticket: string, reason: string, detail: string) => Promise<void>;
   /** The environment Laisso started in, which says whether it runs inside herdr or tmux; defaults to the process's. */
   env?: NodeJS.ProcessEnv;
+  /** Whether the Ticket's Target Branch is being changed; no terminal opens on it meanwhile. */
+  busy?: (ticket: string) => boolean;
 }
 
 /** A headless Session a terminal takes over: `stop` ends it first when it still runs, then the terminal re-enters its session. */
@@ -62,6 +64,7 @@ export class Terminal {
   async open(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, takeOver: TakeOver | null = null): Promise<SessionRow> {
     const { sessions, log } = this.deps;
     const { config, profile, adapter } = await this.resolve(ticket, pipeline, stage);
+    if (this.deps.busy?.(ticket.id)) throw new TerminalError(`Ticket ${ticketLabel(ticket)}'s Target Branch is being changed; try again`);
     let held = sessions.running(ticket.id).find((s) => s.mode === "terminal" && s.stage === stage.name) ?? null;
     // A held Session on another Runner (an override or a config edit moved the Stage) cannot be re-entered in this
     // one: it ends, and a fresh Session opens, as a Retry would. The Resume exit refuses instead (Exits).

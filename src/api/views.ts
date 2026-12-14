@@ -19,6 +19,7 @@ import { roundDue, type PrLinkRow, type PrRole, type PrSource } from "../store/l
 import type { VersionNotice } from "../version-notice.ts";
 import type { PrerequisiteWithTicket, Threshold } from "../store/prerequisites.ts";
 import { waitsOn } from "../intake/prerequisites.ts";
+import { targetLock } from "../intake/retarget.ts";
 
 /** /api/health: which Laisso answered. The version and Laisso home tell an installed Laisso from a dev clone's. */
 export interface Health {
@@ -243,6 +244,8 @@ export interface TicketDetail extends TicketView {
   upgrades: UpgradeView[];
   /** Chat: the default profile in a terminal, offered on any active Ticket; null on a done or Abandoned one. */
   chat: ChatView | null;
+  /** Why the Target Branch can no longer change (LASSO-264), or null while it can: before the first Stage starts. */
+  targetLocked: string | null;
 }
 
 /**
@@ -643,7 +646,7 @@ export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail 
   const markDone = markDoneView(view, pipeline, ctx.visitsFor(ticket));
   const prerequisites = ctx.prerequisitesFor(ticket).map((p) => prerequisiteView(p, ctx.baseUrl));
   const send = view.display.state === "gated" ? null : sendView(ticket, pipeline, sessions);
-  return { ...view, prerequisites, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send, markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx) };
+  return { ...view, prerequisites, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send, markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx), targetLocked: targetLock(ticket, ctx.sessionsFor(ticket), ctx.visitsFor(ticket)) };
 }
 
 function prerequisiteView(p: PrerequisiteWithTicket, baseUrl: string): PrerequisiteView {

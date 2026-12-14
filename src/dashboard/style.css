@@ -265,6 +265,7 @@ main { padding: 16px; }
 .titlebar .rename:hover { text-decoration: underline; }
 .name-editor { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-right: 8px; text-transform: none; letter-spacing: normal; }
 .name-editor input { width: min(320px, 70vw); padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; font-size: 13px; }
+.name-editor .refusal { flex-basis: 100%; color: var(--crit); font-size: 12px; }
 .titlebar .right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .triggers { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 /* Abandon opens a popover under its lever: what is kept, and which open Owned PRs to close. */

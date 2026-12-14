@@ -46,6 +46,7 @@ import { chooseTerminal } from "../session/openers.ts";
 import { VersionCheck, npmLatest } from "./version-check.ts";
 import { ActionChecks } from "../artifact/action-check.ts";
 import { Watch } from "../wait/watch.ts";
+import { Retarget } from "../intake/retarget.ts";
 import { PrLists } from "../prs/lists.ts";
 import { githubRepos } from "../prs/origins.ts";
 import type { GitHubRepo } from "../prs/query.ts";
@@ -161,11 +162,14 @@ export async function serve(opts: ServeOptions): Promise<number> {
     return ignoring(rules.ignore_self ? [...rules.ignore_authors, await prs.viewer()] : rules.ignore_authors);
   };
   const review: Review = new Review({ tickets, sessions, visits, feedback, links, progress, prs, checks, log, ignored, late });
-  const watch = new Watch({ tickets, visits, progress, checks, log, late });
+  // A Ticket whose Target Branch is being changed is busy: nothing starts a Stage on it until the change is through.
+  const retarget = new Retarget({ tickets, sessions, visits, log, checkRunning: (ticket) => checks.running(ticket) });
+  const busy = (ticket: string) => retarget.busy(ticket);
+  const watch = new Watch({ tickets, visits, progress, checks, log, late, busy });
   const gate = new Gate({ tickets, prerequisites, links, progress, log, late });
-  const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail) });
+  const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail), busy });
   const queue = new Queue({ home, tickets, sessions, progress, log, cap: config.concurrency });
-  const runs = new Runs({ config, home, tickets, links, sessions, visits, log, progress, budgets, queue, review, checks, stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }), ended: () => tick.kick("session-end") });
+  const runs = new Runs({ config, home, tickets, links, sessions, visits, log, progress, budgets, queue, review, checks, stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }), ended: () => tick.kick("session-end"), busy });
   const actions = new Actions({
     config,
     home,
@@ -178,6 +182,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     budgets,
     stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }),
     ended: () => tick.kick("session-end"),
+    busy,
   });
   // The PR Lists read config live, so a pr_lists, pr_list_refresh, pr_page_layout or repos edit applies at once.
   // tick is a restart key, so config.tick is the running Tick's.
@@ -225,7 +230,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     }
   };
   const versionCheck = new VersionCheck({ running: pkg.version, onDisk, latest: npmLatest, log, changed: () => changes.emit({ kind: "version" }) });
-  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prerequisites, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, prLists, dashboard, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
+  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prerequisites, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, prLists, dashboard, retarget, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
 
   if (defaults.wroteConfig) log.info("config.written", { file: home.configFile });
   for (const name of defaults.wrotePipelines) log.info("pipeline.written", { name });
