@@ -224,6 +224,12 @@ describe("a Ticket's page", () => {
     expect(location.hash).toBe("#B");
   });
 
+  it("shows the Target Branch after the branch only when one is set (LASSO-262)", async () => {
+    fakeLaisso([ticket("A", { targetBranch: "release" }), ticket("B")]);
+    await showPage("A");
+    expect(document.querySelector('[data-role="titlebar"] .eyebrow')!.textContent).toBe("APP-A · app · app-A → release · Name");
+  });
+
   it("shows how the Stage's check Action last came out, and nothing when it has not run", async () => {
     const at = new Date(Date.now() - 120_000).toISOString();
     fakeLaisso([ticket("A", { check: { action: "ci-green", result: "not_met", at, code: 1, line: "3 checks pending" } }), ticket("B")]);
