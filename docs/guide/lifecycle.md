@@ -4,7 +4,8 @@
 
 In a terminal, `laisso` shows a board: the logo, the address of the
 dashboard, how many Tickets are in each state, when the Tick last ran and
-is next due, and the Tickets that need you. It redraws as things change.
+is next due, and the Tickets that need you. Gated Tickets are listed below
+those, each with what it waits on. It redraws as things change.
 
 - `l` shows the log, on the terminal's normal screen so scrollback and
   copying work as usual; `l` or Esc goes back to the board.

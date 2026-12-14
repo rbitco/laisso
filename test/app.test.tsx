@@ -357,7 +357,7 @@ describe("intake", () => {
     await user.type(target, " release ");
     await user.click(within(confirm).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(document.querySelector('[data-role="confirm"]')).toBeNull());
-    expect(laisso.sent.find((s) => s.method === "POST" && s.route === "/api/tickets")!.body).toEqual({ input: "APP-7", repo: "web", pipeline: "frontend", name: "Login fix", target: "release" });
+    expect(laisso.sent.find((s) => s.method === "POST" && s.route === "/api/tickets")!.body).toEqual({ input: "APP-7", repo: "web", pipeline: "frontend", name: "Login fix", target: "release", after: null });
     expect(notice().textContent).toBe("checked out existing branch app-7-fix");
     expect((screen.getByRole("textbox", { name: "Intake" }) as HTMLInputElement).value).toBe("");
     expect(location.hash).toBe("");
