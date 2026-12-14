@@ -47,7 +47,15 @@ function judgePrs(artifact: "pr-exists" | "pr-review" | "pr-merged", owned: Owne
  * the Outcome, never from Stage-specific signals (ADR 0002). The tracker
  * artifacts arrive with the slice that owns that integration.
  */
-export async function checkArtifact(artifact: string | null, worktree: string, pr: PrProbe = NO_PR, check: ActionProbe = NO_ACTIONS, params: Record<string, string> = {}): Promise<ArtifactVerdict> {
+export async function checkArtifact(
+  artifact: string | null,
+  worktree: string,
+  pr: PrProbe = NO_PR,
+  check: ActionProbe = NO_ACTIONS,
+  params: Record<string, string> = {},
+  /** The Ticket's Target Branch, which commits-on-branch counts from; null is origin's default. */
+  target: string | null = null,
+): Promise<ArtifactVerdict> {
   if (artifact === null) return { present: true, detail: null };
   const action = actionArtifact(artifact);
   if (action !== null) return check(action, params);
@@ -61,9 +69,11 @@ export async function checkArtifact(artifact: string | null, worktree: string, p
   if (artifact === "commits-on-branch") {
     try {
       const git = new Git(worktree);
-      const base = await git.defaultBranch();
-      const count = Number(await git.exec(["rev-list", "--count", `origin/${base}..HEAD`]));
-      return count > 0 ? { present: true, detail: null } : { present: false, detail: `no commits on the branch beyond origin/${base}` };
+      // A Target Branch is read where Intake started from: origin's copy, else the local branch.
+      const base = target ? await git.resolveBranch(target) : `origin/${await git.defaultBranch()}`;
+      if (!base) return { present: false, detail: `Target Branch ${target} exists neither locally nor on origin` };
+      const count = Number(await git.exec(["rev-list", "--count", `${base}..HEAD`]));
+      return count > 0 ? { present: true, detail: null } : { present: false, detail: `no commits on the branch beyond ${base}` };
     } catch (error) {
       return { present: false, detail: error instanceof Error ? error.message : String(error) };
     }

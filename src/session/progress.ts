@@ -431,7 +431,7 @@ export class Progress {
     const { stage } = this.exitStage(ticket);
     if (choice) declares(stage, choice.route);
     if (!choice && !override && stage.kind === "runner" && stage.artifact) {
-      const verdict = await checkArtifact(stage.artifact, ticket.worktree, this.deps.prProbe(ticket), this.deps.actionProbe(ticket, stage.name), stage.artifactWith);
+      const verdict = await checkArtifact(stage.artifact, ticket.worktree, this.deps.prProbe(ticket), this.deps.actionProbe(ticket, stage.name), stage.artifactWith, ticket.target_branch);
       if (!verdict.present) throw new ArtifactWarning(stage.artifact, verdict.detail ?? "missing");
     }
     // The check awaited; the Ticket is re-read so a Trigger that landed meanwhile is not applied twice.

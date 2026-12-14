@@ -391,7 +391,7 @@ export class Runs {
     if (!ticket) return "wait";
     try {
       if (stage.repeat) return await this.deps.review.judge(ticket, stage, live.request.sessionId);
-      const artifact = await checkArtifact(stage.artifact, live.request.cwd, () => this.deps.review.probe(ticket), this.deps.checks.probe(ticket, stage.name), stage.artifactWith);
+      const artifact = await checkArtifact(stage.artifact, live.request.cwd, () => this.deps.review.probe(ticket), this.deps.checks.probe(ticket, stage.name), stage.artifactWith, ticket.target_branch);
       return artifact.present ? "advance" : { flag: artifact.broken ? "artifact.error" : "artifact.missing", detail: `${stage.artifact}: ${artifact.detail}` };
     } catch (error) {
       // The PR could not be read (gh down, rate limited): the Session still ends, and a human is told why.
