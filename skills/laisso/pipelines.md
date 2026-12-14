@@ -66,12 +66,15 @@ and name the fix.
 
 Every Runner Session's prompt starts with a preamble Laisso writes: the
 Ticket id and reference, repo, branch, Stage, the issue title, and its body
-(or the prompt, for a prompt Ticket), then the Ticket's linked PRs and a
-line telling the Runner to `laisso pr link` any PR it opens off the Ticket's
-branch (see [prs.md](prs.md)). The Session also gets `LAISSO_TICKET`,
-`LAISSO_REFERENCE`, `LAISSO_REPO`, `LAISSO_BRANCH`, `LAISSO_STAGE`,
-`LAISSO_SESSION`, and in a Round `LAISSO_ROUND` and `LAISSO_MARKER`. So a
-prompt need not restate the Ticket.
+(or the prompt, for a prompt Ticket), then the Ticket's linked PRs, the
+Target Branch its PRs go into, and a line telling the Runner to
+`laisso pr link` any PR it opens off the Ticket's branch (see
+[prs.md](prs.md)). The Session also gets `LAISSO_TICKET`,
+`LAISSO_REFERENCE`, `LAISSO_REPO`, `LAISSO_BRANCH`, `LAISSO_BASE` (the
+Target Branch: the repo's default branch unless one was named at Intake),
+`LAISSO_STAGE`, `LAISSO_SESSION`, and in a Round `LAISSO_ROUND` and
+`LAISSO_MARKER`. So a prompt need not restate the Ticket; a prompt that
+opens a PR should open it against `$LAISSO_BASE`.
 
 A headless Stage is done when its Session's Outcome is succeeded and its
 artifact is present; otherwise the Ticket is Flagged (an interrupted or
@@ -289,7 +292,7 @@ stages:
         when: the tests fail
         append: The tests failed. Fix them before anything else.
   - name: ship
-    prompt: Push and open a PR.
+    prompt: Push and open a PR against $LAISSO_BASE.
 ```
 
 With an Action `ci` whose command is
@@ -417,7 +420,7 @@ it began) and `arcs`.
 
 | Artifact | Present when |
 | --- | --- |
-| `commits-on-branch` | the branch has commits beyond `origin/<default branch>` |
+| `commits-on-branch` | the branch has commits beyond the Ticket's Target Branch: `origin/<default branch>` unless one was named at Intake, then origin's copy of it, else the local branch |
 | `pr-exists` | the Ticket has at least one Owned PR (the branch's PR is linked as Owned when it has none; read with `gh`) |
 | `pr-review` | every open Owned PR has a review |
 | `pr-merged` | every Owned PR has merged |
@@ -467,7 +470,7 @@ Flags `review.pr_closed`.
 ```yaml laisso-pipeline
 stages:
   - name: implement
-    prompt: Implement the issue, push, and open a PR.
+    prompt: Implement the issue, push, and open a PR against $LAISSO_BASE.
     artifact: pr-exists
   - name: review
     prompt: Address the Feedback. Reply on each thread with the marker, push, and resolve what you fixed.

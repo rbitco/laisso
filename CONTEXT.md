@@ -23,6 +23,15 @@ The act of turning a tracker reference or a prompt into a Ticket bound to a
 repo, a Pipeline, and a branch in its own worktree.
 _Avoid_: import, add, create ticket, onboard
 
+**Target Branch**:
+The branch a Ticket's work starts from and its Owned PRs ask to merge
+into: the repo's default branch unless a human names another, such as an
+epic branch or another Ticket's branch. It may change only until the
+Ticket's first Stage starts. Pointing one Ticket at another's
+branch stacks their work; Laisso does nothing further to keep a stack in
+step.
+_Avoid_: base, base branch, destination branch, parent branch
+
 **Stage**:
 One named step in a Ticket's journey, defined by its Pipeline: either a
 prompt run by a Runner, with or without a human present, an Action Laisso

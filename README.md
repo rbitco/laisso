@@ -82,6 +82,7 @@ The full glossary is [CONTEXT.md](CONTEXT.md).
 | `laisso setup`                       | set up repos and Pipelines with a coding agent            |
 | `laisso add <ref \| prompt>`         | make a Ticket from a tracker reference or a prompt        |
 | `laisso add <prompt> --pr <pr> --pipeline pr-review` | review a teammate's PR                    |
+| `laisso add <ref \| prompt> --target <branch>` | start from that branch and open its PRs against it |
 | `laisso status [ticket]`             | print the Ledger, or one Ticket's detail                  |
 | `laisso check [ticket]`              | run a tick now and print what changed                     |
 | `laisso pr link \| unlink \| list`   | manage the PRs linked to a Ticket                         |

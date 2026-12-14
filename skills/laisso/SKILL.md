@@ -35,7 +35,7 @@ Laisso uses them; say them that way to the user.
    - Complete, tested homes for a GitHub-tracked and a JIRA-tracked repo:
      [examples/github/](examples/github/) and [examples/jira/](examples/jira/)
    - A Flagged Ticket: [flags.md](flags.md)
-   - A Ticket's PRs, Owned and Referenced, `laisso pr`, and `laisso add --pr`: [prs.md](prs.md)
+   - A Ticket's PRs, Owned and Referenced, `laisso pr`, `laisso add --pr`, and the Target Branch PRs go into (`laisso add --target`, `$LAISSO_BASE`): [prs.md](prs.md)
 4. **Check it.** Run `laisso doctor`. Done when it prints no config error,
    every needed tool is found and logged in, and each tool's "needed by"
    matches what you meant to configure, and its Pipelines section says every

@@ -25,8 +25,8 @@ stages:
   - name: open-pr
     artifact: pr-exists
     prompt: |
-      Push the branch and open a pull request with gh. Write its title and
-      body from PLAN.md and the diff: what changed, why, and how it was
+      Push the branch and open a pull request with gh against the Target
+      Branch ($LAISSO_BASE). Write its title and body from PLAN.md and the diff: what changed, why, and how it was
       tested. Leave PLAN.md out of the PR.
 
   - name: review

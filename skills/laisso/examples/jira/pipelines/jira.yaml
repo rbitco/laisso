@@ -46,7 +46,8 @@ stages:
     artifact: pr-exists
     prompt: |
       Update the repo's docs for the change on this branch. Write the PR
-      body from the spec and the diff. Push and open the PR.
+      body from the spec and the diff. Push and open the PR against the
+      Target Branch ($LAISSO_BASE).
 
   - action: jira.comment
     name: announce-pr
