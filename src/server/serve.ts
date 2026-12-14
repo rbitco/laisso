@@ -20,6 +20,8 @@ import { Visits } from "../store/visits.ts";
 import { Sessions } from "../store/sessions.ts";
 import { Feedback } from "../store/feedback.ts";
 import { PrLinks } from "../store/links.ts";
+import { Prerequisites } from "../store/prerequisites.ts";
+import { Gate } from "../gate/gate.ts";
 import { PullRequests } from "../review/github.ts";
 import { Review } from "../review/review.ts";
 import { Runs } from "../session/runs.ts";
@@ -151,7 +153,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
   const checks = new ActionChecks({ config, home, links, visits, log });
   const budgets = new Budgets({ config, sessions, links, visits });
   const upgrades = new Upgrades(store.db);
-  const progress: Progress = new Progress({ home, tickets, versions, sessions, visits, links, budgets, upgrades, log, notifier, mirror, prProbe: (ticket) => () => review.probe(ticket), actionProbe: (ticket, stage) => checks.probe(ticket, stage), checkRun: (id) => checks.liveRun(id), teardown });
+  const prerequisites = new Prerequisites(store.db, ticketChanged);
+  const progress: Progress = new Progress({ home, tickets, versions, sessions, visits, links, budgets, upgrades, prerequisites, log, notifier, mirror, prProbe: (ticket) => () => review.probe(ticket), actionProbe: (ticket, stage) => checks.probe(ticket, stage), checkRun: (id) => checks.liveRun(id), teardown });
   // review: is read from the live config per Ticket, so a Config page save applies on the next poll; the gh login is read once.
   const ignored = async (ticket: TicketRow) => {
     const rules = reviewFor(config, ticket.repo);
@@ -159,6 +162,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   };
   const review: Review = new Review({ tickets, sessions, visits, feedback, links, progress, prs, checks, log, ignored, late });
   const watch = new Watch({ tickets, visits, progress, checks, log, late });
+  const gate = new Gate({ tickets, prerequisites, links, progress, log, late });
   const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail) });
   const queue = new Queue({ home, tickets, sessions, progress, log, cap: config.concurrency });
   const runs = new Runs({ config, home, tickets, links, sessions, visits, log, progress, budgets, queue, review, checks, stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }), ended: () => tick.kick("session-end") });
@@ -192,7 +196,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
     layout: () => config.pr_page_layout,
     example: `pr_lists:\n${prListsBlock("").trimEnd().replace(/^/gm, "  ")}\n`,
   });
-  // One tick: the PR Lists, which only start their fetches (a Tick never waits on a PR search), then owed mirror
+  // One tick: the PR Lists, which only start their fetches (a Tick never waits on a PR search), then the Gate, which
+  // opens Gated Tickets whose Prerequisites are now met so their first Stage can start below, then owed mirror
   // pushes, then action Stages, then the PR poll (a Round it makes due starts below), then wait Stages' checks, then
   // headless starts, then the retention sweep. The mirror, PR poll, wait checks and sweep each handle every Ticket on its
   // own: one whose gh, git or Action outlasts the tick's patience finishes in the background and is skipped until it
@@ -203,7 +208,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     async () => {
       // A PR List problem must never cost the Tick the rest of its work.
       await prLists.onTick().catch((error: unknown) => log.error("prlists.tick", { error: error instanceof Error ? error.message : String(error) }));
-      return [...(await mirror.retryPending()), ...(await actions.runDue()), ...(await review.poll()), ...(await watch.poll()), ...(await runs.startRunnable()), ...(await teardown.sweep())];
+      return [...(await gate.open()), ...(await mirror.retryPending()), ...(await actions.runDue()), ...(await review.poll()), ...(await watch.poll()), ...(await runs.startRunnable()), ...(await teardown.sweep())];
     },
     () => changes.emit({ kind: "tick" }),
   );
@@ -220,7 +225,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     }
   };
   const versionCheck = new VersionCheck({ running: pkg.version, onDisk, latest: npmLatest, log, changed: () => changes.emit({ kind: "version" }) });
-  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, prLists, dashboard, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
+  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prerequisites, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, prLists, dashboard, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
 
   if (defaults.wroteConfig) log.info("config.written", { file: home.configFile });
   for (const name of defaults.wrotePipelines) log.info("pipeline.written", { name });
@@ -273,7 +278,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     const finished = new Promise<void>((done) => server.close(() => done()));
     // The ended streams leave keep-alive sockets behind once their last bytes are out; drop them then.
     setTimeout(() => (server as { closeIdleConnections?: () => void }).closeIdleConnections?.(), 50).unref();
-    void startup.then(() => tick.settle()).then(() => Promise.all([review.settle(), watch.settle(), teardown.settle()])).then(() => Promise.all([runs.shutdown(), actions.shutdown(), checks.shutdown()])).then(() => mirror.settle()).then(() => finished).then(() => {
+    void startup.then(() => tick.settle()).then(() => Promise.all([gate.settle(), review.settle(), watch.settle(), teardown.settle()])).then(() => Promise.all([runs.shutdown(), actions.shutdown(), checks.shutdown()])).then(() => mirror.settle()).then(() => finished).then(() => {
       store.close();
       releaseLock();
       resolveExit(0);

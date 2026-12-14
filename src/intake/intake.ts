@@ -3,7 +3,7 @@ import path from "node:path";
 import { homedir } from "node:os";
 import { actionsFor, currentConfig, resolveProfile, type Config, type RepoConfig } from "../server/config.ts";
 import type { LaissoHome } from "../server/home.ts";
-import { parseName, shortId, type Tickets, type TicketRow, type NewTicket } from "../store/tickets.ts";
+import { parseName, shortId, ticketLabel, type Tickets, type TicketRow, type NewTicket } from "../store/tickets.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import { checkActions, listPipelines, loadPipeline, PipelineError, type Pipeline } from "../pipeline/load.ts";
 import { Git, missingTarget } from "../git.ts";
@@ -15,6 +15,8 @@ import { missingFromPath, notOnPath } from "../tools/tools.ts";
 import { parsePrRef, parsePrUrl, PullRequestError, type PrLookup, type PullRequests } from "../review/github.ts";
 import type { GitHubRepo } from "../prs/query.ts";
 import type { PrLinks } from "../store/links.ts";
+import type { NewPrerequisite, Prerequisites, Threshold } from "../store/prerequisites.ts";
+import { isMet, parseAfter } from "./prerequisites.ts";
 
 export class IntakeError extends Error {}
 
@@ -28,6 +30,15 @@ export interface IntakeRequest {
   prs?: string[];
   /** The Target Branch: where a new branch starts and the Ticket's PRs go; omitted, the repo's default branch. */
   target?: string | null;
+  /** Prerequisites, as `laisso add --after` takes them: a Ticket, then `@merged` (the default) or `@done`. */
+  after?: string[];
+}
+
+/** One `--after` found: its Ticket, the threshold it must reach, and whether it already has. */
+export interface FoundPrerequisite {
+  of: TicketRow;
+  threshold: Threshold;
+  met: boolean;
 }
 
 export interface Admitted {
@@ -42,6 +53,8 @@ export interface IntakeDeps {
   tickets: Tickets;
   versions: PipelineVersions;
   links: PrLinks;
+  /** Where each Prerequisite given at Intake is checked for a cycle. */
+  prerequisites: Prerequisites;
   /** gh, to confirm each PR given at Intake. */
   prs: Pick<PullRequests, "lookup">;
   /** The GitHub owner/name of a repo in config.yaml, read from its checkout's origin; null when it has none. */
@@ -61,12 +74,15 @@ export class Intake {
    * its tracker so the title is known, and once the repo is settled the branch
    * is named and checked so the confirmation can say it already exists.
    */
-  async detect(input: string, repoName?: string, prs: string[] = [], target?: string | null): Promise<Detection> {
+  async detect(input: string, repoName?: string, prs: string[] = [], target?: string | null, after: string[] = []): Promise<Detection> {
     const { config, home } = this.deps;
+    // Prerequisites are checked first: they need no repo, and a bad one is the quickest thing to fix.
+    const prerequisites = this.findPrerequisites(after, null);
     // PRs given without a repo name it: the one whose origin is the first PR's repo.
     if (prs.length && !repoName) repoName = await this.repoOfPr(prs[0]!);
     const offered = offeredPipelines(home.pipelinesDir);
     const detection = detect(config, input, offered.names, repoName, offered.broken);
+    for (const p of prerequisites) detection.notes.push(`after ${ticketLabel(p.of)} (${p.threshold}): ${p.met ? "already met" : "not met yet; the first Stage waits for it"}`);
     let startsAtPr = false;
     if (repoName && prs.length) {
       detection.repo.suggestion = repoName;
@@ -127,8 +143,10 @@ export class Intake {
     if (!repoName) throw new IntakeError("repo is ambiguous: pick one");
     const repo = this.repoConfig(repoName);
     if (!repo) throw new IntakeError(`repo ${repoName} is not in config.yaml`);
-    // Every PR is confirmed before anything is made, so a typo leaves nothing behind.
+    // Every PR and Prerequisite is confirmed before anything is made, so a typo leaves nothing behind.
     const referenced = await this.lookupPrs(prs, repoName);
+    const id = ulid();
+    const prerequisites = this.findPrerequisites(request.after ?? [], id);
 
     const pipelineName = request.pipeline ?? repo.pipeline;
     let pipeline: Pipeline;
@@ -147,7 +165,6 @@ export class Intake {
       throw error;
     }
 
-    const id = ulid();
     let row: Omit<NewTicket, "pipeline_version" | "branch" | "worktree" | "name">;
     let branch: string;
     if (detection.kind === "prompt") {
@@ -184,7 +201,9 @@ export class Intake {
 
     try {
       // Pinned last, so a refused Intake numbers no Version.
-      const ticket = tickets.insert({ ...row, name: named.name, pipeline_version: this.deps.versions.pin(pipeline), branch, target_branch: target, worktree });
+      const now = new Date().toISOString();
+      const rows: NewPrerequisite[] = prerequisites.map((p) => ({ prerequisite: p.of.id, threshold: p.threshold, met_at: p.met ? now : null }));
+      const ticket = tickets.insert({ ...row, name: named.name, pipeline_version: this.deps.versions.pin(pipeline), branch, target_branch: target, worktree }, now, rows);
       // A Referenced link is refused only on an Abandoned Ticket, which a new one is not.
       for (const pr of referenced) {
         this.deps.links.link(ticket, pr.url, "referenced", "human");
@@ -196,6 +215,28 @@ export class Intake {
       rmSync(ticketDir, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  /**
+   * Each `--after` found, in the order given. Refused: a bad threshold, a Ticket
+   * nothing matches, an Abandoned one, the same Ticket twice, and one that would
+   * close a loop of Prerequisites back to `ticket` (none can, for a Ticket not yet made).
+   */
+  private findPrerequisites(after: string[], ticket: string | null): FoundPrerequisite[] {
+    const { tickets, links, prerequisites } = this.deps;
+    const found: FoundPrerequisite[] = [];
+    for (const text of after) {
+      const spec = parseAfter(text);
+      if ("problem" in spec) throw new IntakeError(spec.problem);
+      const of = tickets.find(spec.key);
+      if (!of) throw new IntakeError(`--after ${text.trim()}: no Ticket matches ${spec.key}`);
+      const label = ticketLabel(of);
+      if (of.state === "abandoned") throw new IntakeError(`--after ${text.trim()}: ${label} is Abandoned`);
+      if (found.some((f) => f.of.id === of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} is already a Prerequisite`);
+      if (ticket !== null && prerequisites.wouldCycle(ticket, of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} already waits on this Ticket`);
+      found.push({ of, threshold: spec.threshold, met: isMet(of, spec.threshold, links.links(of.id)) });
+    }
+    return found;
   }
 
   /** The first Referenced PR in the Ticket's own repo, whose head a new branch starts at; undefined when there is none. */

@@ -10,7 +10,7 @@ import type { DisplayState, TicketView } from "../../../api/views.ts";
 export const STATE_GROUPS: { name: string; states: DisplayState[] }[] = [
   { name: "Attention", states: ["flagged", "needs_you", "holding", "ready"] },
   { name: "Working", states: ["running", "queued"] },
-  { name: "Waiting", states: ["watching", "quiet"] },
+  { name: "Waiting", states: ["gated", "watching", "quiet"] },
   { name: "Ended", states: ["done", "abandoned"] },
 ];
 
@@ -24,6 +24,7 @@ export const STATE_LABEL: Record<DisplayState, string> = {
   ready: "Ready to start",
   running: "Running",
   queued: "Queued",
+  gated: "Gated",
   watching: "Watching",
   quiet: "Quiet",
   done: "Done",

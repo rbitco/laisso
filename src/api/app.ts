@@ -13,6 +13,8 @@ import type { Sessions } from "../store/sessions.ts";
 import type { Visits } from "../store/visits.ts";
 import type { Feedback } from "../store/feedback.ts";
 import type { PrLinks, PrRole } from "../store/links.ts";
+import type { Prerequisites } from "../store/prerequisites.ts";
+import { afterList } from "../intake/prerequisites.ts";
 import { parsePrRef, parsePrUrl, PullRequestError, type PullRequests } from "../review/github.ts";
 import type { GitHubRepo } from "../prs/query.ts";
 import type { Runs } from "../session/runs.ts";
@@ -50,6 +52,8 @@ export interface AppDeps {
   upgrade: VersionUpgrade;
   feedback: Feedback;
   links: PrLinks;
+  /** Each Ticket's Prerequisites (LASSO-263), for Intake and the Gated display. */
+  prerequisites: Prerequisites;
   /** gh, for the one lookup that confirms a PR before it is linked. */
   prs: PullRequests;
   /** The GitHub owner/name of a repo in config.yaml, read from its checkout's origin; null when it has none. */
@@ -80,7 +84,7 @@ const EVENT_KEEPALIVE_MS = 20_000;
 /** The one JSON API under /api. The dashboard page and the CLI are both clients of it. */
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
-  const intake = new Intake({ config: deps.config, home: deps.home, tickets: deps.tickets, versions: deps.versions, links: deps.links, prs: deps.prs, githubOf: deps.githubOf });
+  const intake = new Intake({ config: deps.config, home: deps.home, tickets: deps.tickets, versions: deps.versions, links: deps.links, prerequisites: deps.prerequisites, prs: deps.prs, githubOf: deps.githubOf });
   const baseUrl = `http://localhost:${deps.config.port}`;
   const views: Omit<ViewContext, "queuePosition" | "profiles"> = {
     baseUrl,
@@ -97,6 +101,7 @@ export function createApp(deps: AppDeps): Hono {
     upgradesFor: (ticket: TicketRow) => deps.upgrades.forTicket(ticket.id),
     feedbackFor: (session) => deps.feedback.forSession(session.id),
     linksFor: (ticket) => deps.links.links(ticket.id),
+    prerequisitesFor: (ticket) => deps.prerequisites.withTickets(ticket.id),
     budgetFor: (ticket, pipeline, stage, rows) => deps.budgets.view(ticket, pipeline, stage, rows),
     routeBudgetsFor: (ticket, stage) => deps.budgets.routes(ticket, stage),
   };
@@ -170,9 +175,9 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.post("/api/intake/detect", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { input?: string; repo?: string; prs?: unknown; target?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { input?: string; repo?: string; prs?: unknown; target?: unknown; after?: unknown };
     if (!body.input?.trim()) return c.json({ error: "nothing to intake: paste a reference or type a prompt" }, 400);
-    return c.json(await intake.detect(body.input, body.repo, prList(body.prs), targetOf(body.target)));
+    return c.json(await intake.detect(body.input, body.repo, prList(body.prs), targetOf(body.target), afterList(body.after)));
   });
 
   app.get("/api/tickets", (c) => {
@@ -185,7 +190,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post("/api/tickets", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<IntakeRequest>;
-    const { ticket, branchExisted } = await intake.admit({ input: body.input ?? "", repo: body.repo, pipeline: body.pipeline, name: body.name, prs: prList(body.prs), target: targetOf(body.target) });
+    const { ticket, branchExisted } = await intake.admit({ input: body.input ?? "", repo: body.repo, pipeline: body.pipeline, name: body.name, prs: prList(body.prs), target: targetOf(body.target), after: afterList(body.after) });
     await deps.progress.admitted(ticket);
     const result: IntakeResult = { ...ticketView(deps.tickets.get(ticket.id)!, viewContext()), branchExisted };
     return c.json(result, 201);

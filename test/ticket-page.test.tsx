@@ -59,7 +59,7 @@ const pr = (number: number, over: Partial<PrView> = {}): PrView => ({
 function ticket(id: string, over: Partial<TicketDetail> = {}): TicketDetail {
   const s = session({ ticket: id });
   return {
-    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null,
+    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null, prerequisites: [],
     pipeline: "default", pipelineVersion: 2,
     stage: { name: "implement", kind: "runner", label: "implement", human: false, index: 1, total: 2, repeat: false, override: null },
     state: "active", flag: null, prs: [], display: { state: "quiet", label: "Quiet", why: "waiting on the next tick" }, queue: null,

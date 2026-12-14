@@ -17,6 +17,8 @@ import { parsePrUrl } from "../review/github.ts";
 import type { PrState } from "../review/feedback.ts";
 import { roundDue, type PrLinkRow, type PrRole, type PrSource } from "../store/links.ts";
 import type { VersionNotice } from "../version-notice.ts";
+import type { PrerequisiteWithTicket, Threshold } from "../store/prerequisites.ts";
+import { waitsOn } from "../intake/prerequisites.ts";
 
 /** /api/health: which Laisso answered. The version and Laisso home tell an installed Laisso from a dev clone's. */
 export interface Health {
@@ -26,7 +28,7 @@ export interface Health {
   home: string;
 }
 
-export type DisplayState = "flagged" | "needs_you" | "holding" | "ready" | "running" | "queued" | "watching" | "quiet" | "done" | "abandoned";
+export type DisplayState = "flagged" | "gated" | "needs_you" | "holding" | "ready" | "running" | "queued" | "watching" | "quiet" | "done" | "abandoned";
 
 /** A lever the human can pull on a Ticket right now; the dashboard renders one button per Trigger. Flagged, the six exits. */
 export interface Trigger {
@@ -40,6 +42,7 @@ export interface Trigger {
 /** Human wording for each display state, served so every client shows the same words. */
 export const DISPLAY_LABEL: Record<DisplayState, string> = {
   flagged: "Flagged",
+  gated: "Gated",
   needs_you: "Needs you",
   holding: "Holding",
   ready: "Ready to start",
@@ -202,8 +205,24 @@ export interface SessionView {
   durationMs: number;
 }
 
+/** One Prerequisite of a Ticket (LASSO-263): the Ticket it waits on, how far that must get, and whether it has. */
+export interface PrerequisiteView {
+  id: string;
+  /** What people read the Prerequisite Ticket as; its short id when the Ticket is gone. */
+  label: string;
+  title: string | null;
+  threshold: Threshold;
+  /** When it was met; once set it stays, whatever either Ticket does after. Null while it waits. */
+  metAt: string | null;
+  /** The Prerequisite Ticket's own state, so an Abandoned one can be named; null when the Ticket is gone. */
+  state: TicketRow["state"] | null;
+  url: string;
+}
+
 /** One Ticket with every Stage of its Pipeline and its Sessions, for the detail page. */
 export interface TicketDetail extends TicketView {
+  /** The Ticket's Prerequisites, in the order given at Intake; empty when it has none. */
+  prerequisites: PrerequisiteView[];
   /** The latest Session: the pane shows it, running or not. */
   session: SessionView | null;
   /** The timeline, newest first. */
@@ -374,6 +393,8 @@ export interface ViewContext {
   feedbackFor(session: SessionRow): FeedbackRow[];
   /** The Ticket's live PR links, in the order they were added. */
   linksFor(ticket: TicketRow): PrLinkRow[];
+  /** The Ticket's Prerequisites, each with its Ticket, in the order given. */
+  prerequisitesFor(ticket: TicketRow): PrerequisiteWithTicket[];
   budgetFor(ticket: TicketRow, pipeline: Pipeline | null, stage: Stage | null, rows: SessionRow[]): BudgetView;
   /** Each of the Stage's declared Routes with how often it was taken for the Ticket and its resolved limit. */
   routeBudgetsFor(ticket: TicketRow, stage: Stage): Record<string, { used: number; limit: number }>;
@@ -385,7 +406,7 @@ export interface ViewContext {
 }
 
 /** The order the Ledger shows display states in: attention first. */
-export const LEDGER_ORDER: DisplayState[] = ["flagged", "needs_you", "holding", "ready", "running", "queued", "watching", "quiet", "done", "abandoned"];
+export const LEDGER_ORDER: DisplayState[] = ["flagged", "needs_you", "holding", "ready", "running", "queued", "gated", "watching", "quiet", "done", "abandoned"];
 
 /** A Pipeline as the editor sees it: every field of every Stage, action Stages included. */
 export interface PipelineView {
@@ -561,11 +582,14 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   const held = ticket.holding_since && stage ? heldRoute(stage, visit?.picked_route ?? null) : null;
   const walkOn = ticket.holding_since && stage && !held && holdDropped(ticket, visit, ctx.upgradesFor(ticket)) ? { next: pipeline!.stages[index + 1]?.name ?? null } : null;
   const start = held || walkOn ? startLabel(ticket.stage, held, walkOn) : null;
-  const display = displayState(ticket, links, stage, rows[0] ?? null, queue, budget.rounds.limit, takenOver, check, start);
+  // Gated (LASSO-263): a Prerequisite is unmet, so the first Stage has not started.
+  const unmet = ticket.state === "active" ? ctx.prerequisitesFor(ticket).filter((p) => p.met_at === null) : [];
+  const gated = unmet.length ? waitsOn(unmet) : null;
+  const display = displayState(ticket, links, stage, rows[0] ?? null, queue, budget.rounds.limit, takenOver, check, start, gated);
   const resume = stage?.kind === "runner" ? (last: SessionRow) => resumeRefusal(stage.name, last, ticketProfile(ctx.profiles, ticket, pipeline!, stage)) : () => null;
   const finished = held || walkOn ? stage : index > 0 ? pipeline!.stages[index - 1]! : null;
   const draft = ticket.holding_since && finished?.kind === "runner" && !finished.human && resumableHeadless(rows, finished.name) ? finished.name : null;
-  const triggers = ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
+  const triggers = gated && !ticket.flagged_at ? ticketTriggers(ticket, null, rows, resume) : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
   return {
     id: ticket.id,
     shortId: shortId(ticket.id),
@@ -617,7 +641,21 @@ export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail 
   const view = ticketView(ticket, ctx);
   const upgrades = upgradeViews(ctx.upgradesFor(ticket), visits, pipeline);
   const markDone = markDoneView(view, pipeline, ctx.visitsFor(ticket));
-  return { ...view, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send: sendView(ticket, pipeline, sessions), markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx) };
+  const prerequisites = ctx.prerequisitesFor(ticket).map((p) => prerequisiteView(p, ctx.baseUrl));
+  const send = view.display.state === "gated" ? null : sendView(ticket, pipeline, sessions);
+  return { ...view, prerequisites, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send, markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx) };
+}
+
+function prerequisiteView(p: PrerequisiteWithTicket, baseUrl: string): PrerequisiteView {
+  return {
+    id: p.prerequisite,
+    label: p.of ? ticketLabel(p.of) : shortId(p.prerequisite),
+    title: p.of?.title ?? null,
+    threshold: p.threshold,
+    metAt: p.met_at,
+    state: p.of?.state ?? null,
+    url: `${baseUrl}/#${p.prerequisite}`,
+  };
 }
 
 function chatView(ticket: TicketRow, ctx: ViewContext): ChatView | null {
@@ -835,12 +873,15 @@ export function prView(link: PrLinkRow): PrView {
   };
 }
 
-function displayState(ticket: TicketRow, links: PrLinkRow[], stage: Stage | null, latest: SessionRow | null, queue: number | null, rounds: number, takenOver = false, check: ArtifactCheck | null = null, start: string | null = null): { state: DisplayState; why: string } {
+/** `gated` is what an unmet Prerequisite waits on, or null when none does. */
+function displayState(ticket: TicketRow, links: PrLinkRow[], stage: Stage | null, latest: SessionRow | null, queue: number | null, rounds: number, takenOver = false, check: ArtifactCheck | null = null, start: string | null = null, gated: string | null = null): { state: DisplayState; why: string } {
   const human = stage?.kind === "runner" && stage.human;
   const name = stage ? stageLabel(stage) : ticket.stage;
   if (ticket.state === "done") return { state: "done", why: "done" };
   if (ticket.state === "abandoned") return { state: "abandoned", why: "abandoned" };
   if (ticket.flagged_at) return { state: "flagged", why: ticket.flag_reason ?? "flagged" };
+  // Gated holds no slot and needs no human: nothing of the first Stage runs until the gate opens.
+  if (gated) return { state: "gated", why: `waits on ${gated}` };
   if (latest?.ended_at === null && latest.mode === "action") return { state: "running", why: `${latest.stage}, running its command` };
   if (headlessRunning(latest)) return { state: "running", why: latest.round !== null ? `${latest.stage}, Round ${latest.round} of ${rounds}` : `${latest.stage}, run ${latest.ordinal}` };
   if (ticket.holding_since) return { state: "holding", why: `${start ?? `Start ${name}`} when ready` };
