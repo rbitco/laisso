@@ -104,7 +104,8 @@ one of its Stages: a Stage of the other Ticket's Pipeline, done, or with
 every Owned PR merged. It gates the first Stage unless it names a later
 one, so earlier Stages can run against work still under way. Once met, a
 Prerequisite stays met, even if either Ticket later Routes backward. A
-Prerequisite that is Abandoned Flags the Tickets that need it.
+Prerequisite that is Abandoned Flags the Tickets that need it. Clearing
+that Flag waives it.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:
