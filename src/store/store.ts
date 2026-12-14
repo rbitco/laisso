@@ -331,6 +331,10 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
       CREATE INDEX upgrades_ticket ON upgrades (ticket);
     `);
   },
+  // Target Branch (LASSO-262): the branch the Ticket's work starts from and its PRs go into; null is the repo's default branch.
+  (db) => {
+    db.exec(`ALTER TABLE tickets ADD COLUMN target_branch TEXT;`);
+  },
 ];
 
 /**
