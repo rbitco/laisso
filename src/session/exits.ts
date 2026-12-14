@@ -1,6 +1,6 @@
 import type { Logger } from "../server/log.ts";
 import type { Tick } from "../server/tick.ts";
-import type { Tickets, TicketRow } from "../store/tickets.ts";
+import { ticketLabel, type Tickets, type TicketRow } from "../store/tickets.ts";
 import { runnerOf, type Sessions, type SessionRow } from "../store/sessions.ts";
 import type { Pipeline, RunnerStage, Stage } from "../pipeline/load.ts";
 import type { Budgets } from "../budget/budgets.ts";
@@ -62,6 +62,9 @@ export class Exits {
     if (profile !== undefined && profile !== null) ticket = overrides.set(ticket, stage.name, profile);
     // Resolved before the unflag, so launch has nothing to await before its Session exists.
     const base = stage.kind === "runner" && !stage.human ? await baseOf(ticket) : "";
+    // A Target Branch change may have finished during the lookup, leaving `base` stale. Resume and Hand back
+    // need a Session, which already fixes the Target Branch, so only Retry can meet this.
+    if (this.deps.tickets.get(ticket.id)?.target_branch !== ticket.target_branch) throw new TriggerError(`Ticket ${ticketLabel(ticket)}'s Target Branch has just changed; try again`);
     return this.cleared(ticket, "retry", async (cleared) => {
       // An action Stage performs again, and a wait Stage Watches again, on the Tick this runs.
       if (stage.kind !== "runner") await tick.run("start");

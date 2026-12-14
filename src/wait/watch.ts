@@ -16,6 +16,8 @@ export interface WatchDeps {
   log: Logger;
   /** Told when a check that outlasted its tick ends having moved or Flagged its Ticket. */
   late?: () => void;
+  /** Whether the Ticket's Target Branch is being changed; its check waits for the next tick. */
+  busy?: (ticket: string) => boolean;
 }
 
 /**
@@ -50,7 +52,7 @@ export class Watch {
     for (const ticket of this.deps.tickets.list()) {
       const current = this.deps.progress.current(ticket);
       if ("problem" in current || current.stage.kind !== "wait") continue;
-      if (ticket.flagged_at || ticket.holding_since || this.deps.checks.running(ticket.id)) continue;
+      if (ticket.flagged_at || ticket.holding_since || this.deps.checks.running(ticket.id) || this.deps.busy?.(ticket.id)) continue;
       due.push({ ticket, stage: current.stage });
     }
     const byId = new Map(due.map((d) => [d.ticket.id, d]));
