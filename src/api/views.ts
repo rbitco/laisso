@@ -95,6 +95,8 @@ export interface TicketView {
   body: string | null;
   repo: string;
   branch: string;
+  /** The Target Branch the Ticket's work starts from and its PRs go into; null is the repo's default branch. */
+  targetBranch: string | null;
   worktree: string;
   pipeline: string;
   /** The Version of the Pipeline the Ticket runs (ADR 0009); null for a Ticket from before Versions that could not be pinned. */
@@ -575,6 +577,7 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
     body: ticket.origin === "prompt" ? ticket.prompt : ticket.body,
     repo: ticket.repo,
     branch: ticket.branch,
+    targetBranch: ticket.target_branch,
     worktree: ticket.worktree,
     pipeline: ticket.pipeline,
     pipelineVersion: ticket.pipeline_version,

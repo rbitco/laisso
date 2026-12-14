@@ -17,6 +17,8 @@ const USAGE = `usage:
   laisso add <ref | prompt>  intake a tracker reference or a prompt as a Ticket
   laisso add <prompt> --pr <pr> --pipeline pr-review
                             review a teammate's PR; the findings land in the worktree
+  laisso add <ref | prompt> --target <branch>
+                            start the Ticket from that branch and open its PRs against it
   laisso status [ticket]     print the Ledger, or one Ticket's detail
   laisso check [ticket]      run a tick now and print what changed
   laisso pr link <pr> [ticket]    link a PR to a Ticket (URL, owner/repo#N, #N or N)
@@ -35,6 +37,7 @@ options:
   --repo <name>    add: the repo to intake into
   --pipeline <n>   add: the Pipeline to run
   --pr <pr>        add: link a PR as Referenced (repeatable); without --repo, its repo is the Ticket's
+  --target <b>     add: the Target Branch; the repo's default branch otherwise
   --referenced     pr link: link for context only, not as the Ticket's own work
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked
@@ -55,6 +58,7 @@ export async function main(argv: string[]): Promise<number> {
       repo: { type: "string" },
       pipeline: { type: "string" },
       pr: { type: "string", multiple: true },
+      target: { type: "string" },
       referenced: { type: "boolean", default: false },
       note: { type: "string" },
       clear: { type: "boolean", default: false },
@@ -85,6 +89,7 @@ export async function main(argv: string[]): Promise<number> {
         repo: typeof values.repo === "string" ? values.repo : undefined,
         pipeline: typeof values.pipeline === "string" ? values.pipeline : undefined,
         prs: Array.isArray(values.pr) ? values.pr.filter((p): p is string => typeof p === "string") : [],
+        target: typeof values.target === "string" ? values.target : undefined,
       });
     case "status":
       return status({ portFlag, json: Boolean(values.json), all: Boolean(values.all), ticket: rest[0] });

@@ -61,6 +61,7 @@ function renderDetail(t: TicketDetail): string {
     ...(t.triggers.length ? [`levers:    ${t.triggers.map((x) => x.label).join(" · ")}`] : []),
     `repo:      ${t.repo}`,
     `branch:    ${t.branch}`,
+    ...(t.targetBranch ? [`target:    ${t.targetBranch}`] : []),
     `worktree:  ${t.worktree}`,
     `pipeline:  ${t.pipeline}${t.pipelineVersion === null ? "" : " v" + t.pipelineVersion}`,
     `stage:     ${t.stage.label} (${t.stage.index + 1} of ${t.stage.total})`,

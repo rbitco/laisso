@@ -42,7 +42,7 @@ const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOStri
 
 function ticket(id: string): TicketDetail {
   return {
-    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, worktree: `/wt/${id}`, check: null,
+    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null,
     pipeline: "default", pipelineVersion: 2,
     stage: { name: "plan", kind: "runner", label: "plan", human: false, index: 0, total: 1, repeat: false, override: null },
     state: "active", flag: null, prs: [], display: { state: "quiet", label: "Quiet", why: "waiting" }, queue: null, triggers: [], budget: BUDGET,
@@ -55,7 +55,7 @@ function ticket(id: string): TicketDetail {
 const DETECTED: Detection = {
   kind: "jira", reference: "APP-7", repo: { suggestion: null, choices: ["app", "web"] },
   pipeline: { suggestion: "default", choices: ["default", "frontend"], byRepo: { app: "default", web: "frontend" } },
-  title: "Fix the login page", branch: null, notes: ["pick a repo to see the branch"],
+  title: "Fix the login page", branch: null, target: null, notes: ["pick a repo to see the branch"],
 };
 
 /** One of each kind of reviewer, worst first: a person with a picture, a required team, a required hidden team, and a person without one. */
