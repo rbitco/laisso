@@ -19,6 +19,8 @@ const USAGE = `usage:
                             review a teammate's PR; the findings land in the worktree
   laisso add <ref | prompt> --target <branch>
                             start the Ticket from that branch and open its PRs against it
+  laisso add <ref | prompt> --after <ticket>[@merged|@done]
+                            hold its first Stage until that Ticket's PRs merge (or it is done)
   laisso status [ticket]     print the Ledger, or one Ticket's detail
   laisso check [ticket]      run a tick now and print what changed
   laisso pr link <pr> [ticket]    link a PR to a Ticket (URL, owner/repo#N, #N or N)
@@ -38,6 +40,7 @@ options:
   --pipeline <n>   add: the Pipeline to run
   --pr <pr>        add: link a PR as Referenced (repeatable); without --repo, its repo is the Ticket's
   --target <b>     add: the Target Branch; the repo's default branch otherwise
+  --after <t>      add: a Prerequisite (repeatable): <ticket>@merged (the default) or <ticket>@done
   --referenced     pr link: link for context only, not as the Ticket's own work
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked
@@ -59,6 +62,7 @@ export async function main(argv: string[]): Promise<number> {
       pipeline: { type: "string" },
       pr: { type: "string", multiple: true },
       target: { type: "string" },
+      after: { type: "string", multiple: true },
       referenced: { type: "boolean", default: false },
       note: { type: "string" },
       clear: { type: "boolean", default: false },
@@ -90,6 +94,7 @@ export async function main(argv: string[]): Promise<number> {
         pipeline: typeof values.pipeline === "string" ? values.pipeline : undefined,
         prs: Array.isArray(values.pr) ? values.pr.filter((p): p is string => typeof p === "string") : [],
         target: typeof values.target === "string" ? values.target : undefined,
+        after: Array.isArray(values.after) ? values.after.filter((a): a is string => typeof a === "string") : [],
       });
     case "status":
       return status({ portFlag, json: Boolean(values.json), all: Boolean(values.all), ticket: rest[0] });

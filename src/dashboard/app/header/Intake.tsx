@@ -99,6 +99,7 @@ export function ConfirmIntake({ detected, onCancel, onAdded }: { detected: Detec
   const [pipeline, setPipeline] = useState(d.pipeline.suggestion || "");
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
+  const [after, setAfter] = useState("");
   const [notes, setNotes] = useState(d.notes);
   const [checking, setChecking] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -166,7 +167,7 @@ export function ConfirmIntake({ detected, onCancel, onAdded }: { detected: Detec
     setError("");
     setAdding(true);
     try {
-      onAdded(await api<IntakeResult>("/api/tickets", { method: "POST", body: JSON.stringify({ input, repo, pipeline, name: name.trim() || null, target: target.trim() || null }) }));
+      onAdded(await api<IntakeResult>("/api/tickets", { method: "POST", body: JSON.stringify({ input, repo, pipeline, name: name.trim() || null, target: target.trim() || null, after: after.trim() || null }) }));
     } catch (e) {
       setError(message(e));
       setAdding(false);
@@ -190,6 +191,11 @@ export function ConfirmIntake({ detected, onCancel, onAdded }: { detected: Detec
           <label className="name-field">
             <span className="field-label">Target Branch</span>
             <input name="target" value={target} disabled={adding} placeholder="the repo's default branch" spellCheck={false} onChange={(ev) => setTarget(ev.target.value)} />
+          </label>
+          {/* Prerequisites, as `laisso add --after` takes them: Tickets the first Stage waits on, split on commas or spaces. */}
+          <label className="name-field">
+            <span className="field-label">Prerequisites</span>
+            <input name="after" value={after} disabled={adding} placeholder="optional; LASSO-12, 4F3K9QZ2@done" spellCheck={false} onChange={(ev) => setAfter(ev.target.value)} />
           </label>
         </div>
         <Picker

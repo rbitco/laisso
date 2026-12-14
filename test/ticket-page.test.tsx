@@ -230,6 +230,25 @@ describe("a Ticket's page", () => {
     expect(document.querySelector('[data-role="titlebar"] .eyebrow')!.textContent).toBe("APP-A · app · app-A → release · Name");
   });
 
+  it("lists each Prerequisite with its threshold and whether it is met, and nothing without any (LASSO-263)", async () => {
+    const prereq = (id: string, over: Partial<TicketDetail["prerequisites"][number]> = {}) => ({ id, label: `APP-${id}`, title: `Ticket ${id}`, threshold: "merged" as const, metAt: null, state: "active" as const, url: `http://x/#${id}`, ...over });
+    fakeLaisso([ticket("A", { prerequisites: [prereq("B", { metAt: T0 }), prereq("C", { threshold: "done" }), prereq("D", { state: "abandoned" })] }), ticket("B")]);
+    await showPage("A");
+    const rows = [...document.querySelectorAll<HTMLElement>('[data-role="prerequisite"]')];
+    expect(rows.map((r) => [r.querySelector(".role")!.textContent, r.querySelector("a")!.textContent, r.dataset.met])).toEqual([
+      ["after merged", "APP-B", "yes"],
+      ["after done", "APP-C", "no"],
+      ["after merged", "APP-D", "no"],
+    ]);
+    expect(rows[0]!.querySelector(".state")!.textContent).toMatch(/^met /);
+    expect(rows[1]!.querySelector(".state")!.textContent).toBe("waiting");
+    expect(rows[2]!.querySelector(".state")!.textContent).toBe("waiting; Abandoned");
+    expect(rows[0]!.querySelector("a")!.getAttribute("href")).toBe("#B");
+    cleanup();
+    await showPage("B");
+    expect(document.querySelector('[data-role="prerequisites"]')).toBeNull();
+  });
+
   it("shows how the Stage's check Action last came out, and nothing when it has not run", async () => {
     const at = new Date(Date.now() - 120_000).toISOString();
     fakeLaisso([ticket("A", { check: { action: "ci-green", result: "not_met", at, code: 1, line: "3 checks pending" } }), ticket("B")]);

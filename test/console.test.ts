@@ -55,6 +55,14 @@ describe("the console board", () => {
     expect(short).toContain("  and 2 more on the dashboard");
   });
 
+  it("counts Gated Tickets and lists each with what it waits on (LASSO-263)", () => {
+    const gated = { ...ticket("A-2", "gated"), display: { state: "gated", label: "Gated", why: "waits on A-1 (merged)" } } as TicketView;
+    const lines = board({ tickets: [ticket("A-1", "running"), gated] });
+    expect(lines).toContain("            1 running · 1 gated");
+    expect(lines).toContain("  Gated");
+    expect(lines).toContain("  ◇ A-2       waits on A-1 (merged)");
+  });
+
   it("fills the screen exactly, with the keys on the last line, or the quit question while it waits", () => {
     const lines = board();
     expect(lines).toHaveLength(24);

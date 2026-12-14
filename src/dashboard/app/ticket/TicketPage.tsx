@@ -207,6 +207,7 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
         </div>
         <div className="stack">
           {arc && <RouteRecords ticket={t} arc={arc} onClose={() => setArc(null)} />}
+          <Prerequisites ticket={t} />
           <PrPanel ticket={t} />
           <div className="panel">
             <h3>Budget</h3>
@@ -218,6 +219,33 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * The Tickets this one's first Stage waits on (LASSO-263): each with its threshold and whether it is met. A met one
+ * stays met; an unmet one whose Ticket was Abandoned says so, since it will never be met.
+ */
+function Prerequisites({ ticket: t }: { ticket: TicketDetail }) {
+  if (!t.prerequisites.length) return null;
+  return (
+    <div className="panel" data-role="prerequisites">
+      <h3>Prerequisites</h3>
+      <div className="tprs">
+        {t.prerequisites.map((p) => (
+          <div className="tpr" key={p.id} data-role="prerequisite" data-met={p.metAt ? "yes" : "no"}>
+            <span className="role">{"after " + p.threshold}</span>
+            <span className="what">
+              <a href={ticketHref(p.id, null)}>{p.label}</a>
+              {p.title && " " + p.title}
+            </span>
+            <span className={"state " + (p.metAt ? "good" : p.state === "abandoned" ? "crit" : "")}>
+              {p.metAt ? "met " + relative(p.metAt) : p.state === "abandoned" ? "waiting; Abandoned" : "waiting"}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
