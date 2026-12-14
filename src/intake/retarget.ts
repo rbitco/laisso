@@ -30,6 +30,8 @@ export interface RetargetDeps {
   sessions: Sessions;
   visits: Visits;
   log: Logger;
+  /** Whether a wait Stage's check is running in the Ticket's worktree now; its branch isn't moved under it. */
+  checkRunning?: (ticket: string) => boolean;
   /** The git a Ticket's worktree is read and moved with; tests pass their own. */
   gitFor?: (worktree: string) => Git;
 }
@@ -55,9 +57,16 @@ export class Retarget {
     return this.retargeting.has(id);
   }
 
-  /** Why the Target Branch can't change now, from the store as it stands, or null. */
+  /**
+   * Why the Target Branch can't change now, or null: from the store as it
+   * stands, and while a first wait Stage's check is running (its result isn't
+   * written yet, but it has started).
+   */
   lock(ticket: TicketRow): string | null {
-    return targetLock(ticket, this.deps.sessions.forTicket(ticket.id), this.deps.visits.forTicket(ticket.id));
+    const locked = targetLock(ticket, this.deps.sessions.forTicket(ticket.id), this.deps.visits.forTicket(ticket.id));
+    if (locked) return locked;
+    if (this.deps.checkRunning?.(ticket.id)) return `${ticket.stage}'s check is running; ${FIXED}`;
+    return null;
   }
 
   /**

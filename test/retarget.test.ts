@@ -33,7 +33,7 @@ interface Scene {
 }
 
 /** A Ticket on its first Visit with a fresh branch from main in its own worktree, as Intake leaves it. */
-async function scene(opts: { target?: string | null; gitFor?: (worktree: string) => Git } = {}): Promise<Scene> {
+async function scene(opts: { target?: string | null; gitFor?: (worktree: string) => Git; checkRunning?: (ticket: string) => boolean } = {}): Promise<Scene> {
   const dir = await mkdtemp(path.join(tmpdir(), "laisso-retarget-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const repo = await makeRepo(path.join(dir, "repos"));
@@ -46,7 +46,7 @@ async function scene(opts: { target?: string | null; gitFor?: (worktree: string)
   const sessions = new Sessions(store.db);
   const visits = new Visits(store.db);
   const ticket = tickets.insert({ id: "01TICKET0000000000000000AA", repo: "app", reference: null, origin: "prompt", prompt: "Add dark mode", title: "Add dark mode", body: null, pipeline: "work", pipeline_version: null, stage: "plan", branch: BRANCH, target_branch: opts.target ?? null, worktree });
-  const retarget = new Retarget({ tickets, sessions, visits, log: quiet, gitFor: opts.gitFor });
+  const retarget = new Retarget({ tickets, sessions, visits, log: quiet, gitFor: opts.gitFor, checkRunning: opts.checkRunning });
   return { repo, worktree, tickets, sessions, visits, ticket, retarget, head: () => repo.git(["rev-parse", "HEAD"], worktree) };
 }
 
@@ -243,6 +243,17 @@ describe("a Target Branch change racing a Stage start", () => {
     let s!: Scene;
     s = await scene({ gitFor: slowFetch(() => session(s)) });
     await refused(s, "release", "plan has started; the Target Branch can change only before the first Stage starts");
+  });
+
+  it("refuses while a first wait Stage's check is running, before its result is written", async () => {
+    const s = await scene({ checkRunning: () => true });
+    await refused(s, "release", "plan's check is running; the Target Branch can change only before the first Stage starts");
+  });
+
+  it("refuses when a wait Stage's check started during the fetch", async () => {
+    let checking = false;
+    const s = await scene({ checkRunning: () => checking, gitFor: slowFetch(() => (checking = true)) });
+    await refused(s, "release", "plan's check is running; the Target Branch can change only before the first Stage starts");
   });
 
   it("refuses a second change while the first runs", async () => {

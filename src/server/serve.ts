@@ -160,7 +160,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   };
   const review: Review = new Review({ tickets, sessions, visits, feedback, links, progress, prs, checks, log, ignored, late });
   // A Ticket whose Target Branch is being changed is busy: nothing starts a Stage on it until the change is through.
-  const retarget = new Retarget({ tickets, sessions, visits, log });
+  const retarget = new Retarget({ tickets, sessions, visits, log, checkRunning: (ticket) => checks.running(ticket) });
   const busy = (ticket: string) => retarget.busy(ticket);
   const watch = new Watch({ tickets, visits, progress, checks, log, late, busy });
   const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail), busy });

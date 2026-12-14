@@ -305,3 +305,26 @@ describe("laisso target", () => {
     expect(await runCli(["target", t.id], laisso)).toMatchObject({ code: 1, stderr: "usage: laisso target <ticket> <branch>\n" });
   });
 });
+
+describe("the tick after a Target Branch change", () => {
+  it("starts nothing when the target changed while it read the base, so the Stage never runs on the old base", async () => {
+    const { Runs } = await import("../src/session/runs.ts");
+    const queued = { id: "01TICKET0000000000000000AA", state: "active", stage: "implement", holding_since: null, flagged_at: null, target_branch: "release", worktree: "/nowhere" };
+    // The change back to the default finished during the base lookup: the store's row has moved on.
+    const fresh: { target_branch: string | null } = { ...queued, target_branch: null };
+    const deps = {
+      queue: { runnable: () => ({ ready: [{ ticket: queued, pipeline: {}, stage: { name: "implement" } }], problems: [] }), freeSlots: () => 1 },
+      tickets: { get: (): { target_branch: string | null } => fresh },
+      busy: () => false,
+    };
+    const runs = new Runs(deps as unknown as ConstructorParameters<typeof Runs>[0]);
+    const launched: unknown[] = [];
+    runs.launch = async (...args: unknown[]) => (launched.push(args), "started implement");
+    expect(await runs.startRunnable()).toEqual([]);
+    expect(launched).toEqual([]);
+    // With the target as read, it starts.
+    deps.tickets.get = () => queued;
+    expect(await runs.startRunnable()).toEqual([{ ticket: queued.id, summary: "started implement" }]);
+    expect(launched).toHaveLength(1);
+  });
+});
