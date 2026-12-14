@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { existsSync, readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { startLaissoWithRepos, runCli, type Laisso, type LaissoConfig, type RepoSpec, type TempRepo } from "./harness.ts";
+import { startLaissoWithRepos, runCli, claudeFixture, type Laisso, type LaissoConfig, type RepoSpec, type TempRepo } from "./harness.ts";
 import type { Detection } from "../src/intake/detect.ts";
 import type { IntakeResult, TicketDetail } from "../src/api/views.ts";
 
@@ -152,5 +152,156 @@ describe("laisso add --target", () => {
     const r = await runCli(["add", "Add dark mode", "--target", "nope"], { ...laisso, stdin: "y\n" });
     expect(r).toMatchObject({ code: 1, stderr: "Target Branch nope exists neither locally nor on origin in repo app\n" });
     expect(await laisso.api<unknown[]>("/api/tickets")).toEqual([]);
+  });
+});
+
+describe("changing the Target Branch after Intake (LASSO-264)", () => {
+  const put = (laisso: Laisso, id: string, target: string | null) => laisso.api<Response>(`/api/tickets/${id}/target`, { method: "PUT", raw: true, body: JSON.stringify({ target }) });
+  const errorOf = async (r: Response) => ((await r.json()) as { error: string }).error;
+  const RUNNER_FIRST = `stages:
+  - name: implement
+    prompt: Do the work.
+`;
+
+  it("moves the branch and answers with the Ticket, changeable until its first Stage starts", async () => {
+    const { laisso, app } = await laissoWith();
+    const sha = await branchWith(app, "release", "release.txt");
+    const t = await admit(laisso, {});
+    expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).targetLocked).toBeNull();
+    const r = await put(laisso, t.id, "release");
+    expect(r.status).toBe(200);
+    const detail = (await r.json()) as TicketDetail;
+    expect(detail).toMatchObject({ targetBranch: "release", targetLocked: null });
+    expect(head(app, t.worktree)).toBe(sha);
+    expect(((await (await put(laisso, t.id, null)).json()) as TicketDetail).targetBranch).toBeNull();
+  });
+
+  it("refuses with 409 once refused, 400 for an unknown branch, and 404 for an unknown Ticket", async () => {
+    const { laisso, app } = await laissoWith();
+    const t = await admit(laisso, {});
+    const unknown = await put(laisso, t.id, "nope");
+    expect(unknown.status).toBe(400);
+    expect(await errorOf(unknown)).toBe("Target Branch nope exists neither locally nor on origin in repo app");
+    app.git(["commit", "-q", "--allow-empty", "-m", "work"], t.worktree);
+    await branchWith(app, "release", "release.txt");
+    const own = await put(laisso, t.id, "release");
+    expect(own.status).toBe(409);
+    expect(await errorOf(own)).toBe(`branch ${t.branch} has 1 commit of its own on top of main; its Target Branch is fixed`);
+    expect((await put(laisso, "NOSUCHTICKET", "release")).status).toBe(404);
+  });
+
+  it("is fixed once the first Stage has started, and the Ticket says why", async () => {
+    const started = await startLaissoWithRepos({ app: { pipeline: "work" } }, {}, { work: RUNNER_FIRST });
+    running.push(started.laisso);
+    const { laisso } = started;
+    await branchWith(started.repos.app!, "release", "release.txt");
+    await laisso.runner.script({ stdout: claudeFixture("success.json") });
+    const t = await admit(laisso, { pipeline: "work" });
+    await laisso.api("/api/check-now", { method: "POST" });
+    const fixed = "implement has started; the Target Branch can change only before the first Stage starts";
+    expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).targetLocked).toBe(fixed);
+    const r = await put(laisso, t.id, "release");
+    expect(r.status).toBe(409);
+    expect(await errorOf(r)).toBe(fixed);
+  });
+
+  describe("while a change runs, nothing starts on the Ticket", () => {
+    /** Every fetch from origin takes two seconds from now on, so a change is caught mid-flight. */
+    const slowOrigin = (app: TempRepo) => app.git(["config", "remote.origin.uploadpack", "sleep 2; git-upload-pack"]);
+    /** Start a change, give it time to claim the Ticket, run `during`, then let it finish. */
+    async function midChange<T>(laisso: Laisso, id: string, during: () => Promise<T>): Promise<T> {
+      const change = put(laisso, id, "release");
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const result = await during();
+      expect((await change).status).toBe(200);
+      return result;
+    }
+    const checkNow = (laisso: Laisso) => laisso.api<{ changes: Array<{ ticket: string; summary: string }> }>("/api/check-now", { method: "POST" });
+
+    it("a headless Stage waits for the next tick", async () => {
+      const started = await startLaissoWithRepos({ app: { pipeline: "work" } }, {}, { work: RUNNER_FIRST });
+      running.push(started.laisso);
+      const { laisso, repos } = started;
+      await branchWith(repos.app!, "release", "release.txt");
+      await laisso.runner.script({ stdout: claudeFixture("success.json") });
+      const t = await admit(laisso, { pipeline: "work" });
+      slowOrigin(repos.app!);
+      await midChange(laisso, t.id, () => checkNow(laisso));
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).sessions).toEqual([]);
+      await checkNow(laisso);
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).sessions).toHaveLength(1);
+    });
+
+    it("an action Stage waits for the next tick", async () => {
+      const ACTION_FIRST = `stages:
+  - action: note
+    name: note
+  - name: implement
+    human: true
+    prompt: Do the work.
+`;
+      const started = await startLaissoWithRepos({ app: { pipeline: "work" } }, { actions: { note: { run: "echo noted" } } }, { work: ACTION_FIRST });
+      running.push(started.laisso);
+      const { laisso, repos } = started;
+      await branchWith(repos.app!, "release", "release.txt");
+      const t = await admit(laisso, { pipeline: "work" });
+      slowOrigin(repos.app!);
+      await midChange(laisso, t.id, () => checkNow(laisso));
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).sessions).toEqual([]);
+      await checkNow(laisso);
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).sessions).toHaveLength(1);
+    });
+
+    it("a wait Stage's check waits for the next tick", async () => {
+      const WAIT_FIRST = `stages:
+  - name: ci
+    wait: action check
+  - name: implement
+    human: true
+    prompt: Do the work.
+`;
+      const started = await startLaissoWithRepos({ app: { pipeline: "work" } }, { actions: { check: { run: "echo red; exit 1" } } }, { work: WAIT_FIRST });
+      running.push(started.laisso);
+      const { laisso, repos } = started;
+      await branchWith(repos.app!, "release", "release.txt");
+      const t = await admit(laisso, { pipeline: "work" });
+      slowOrigin(repos.app!);
+      await midChange(laisso, t.id, () => checkNow(laisso));
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).targetLocked).toBeNull();
+      await checkNow(laisso);
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).targetLocked).toBe("ci has started; the Target Branch can change only before the first Stage starts");
+    });
+
+    it("a Trigger, such as Open terminal, is refused with a reason", async () => {
+      const { laisso, app } = await laissoWith();
+      await branchWith(app, "release", "release.txt");
+      const t = await admit(laisso, {});
+      slowOrigin(app);
+      const r = await midChange(laisso, t.id, () => laisso.api<Response>(`/api/tickets/${t.id}/terminal`, { method: "POST", raw: true }));
+      expect(r.status).toBe(409);
+      expect(await errorOf(r)).toBe(`Ticket ${t.label}'s Target Branch is being changed; try again`);
+      expect((await laisso.api<TicketDetail>(`/api/tickets/${t.id}`)).sessions).toEqual([]);
+    });
+  });
+});
+
+describe("laisso target", () => {
+  it("changes the Target Branch, back to the default too, and prints it", async () => {
+    const { laisso, app } = await laissoWith();
+    await branchWith(app, "release", "release.txt");
+    const t = await admit(laisso, {});
+    expect(await runCli(["target", t.id, "release"], laisso)).toMatchObject({ code: 0, stdout: "target: release\n" });
+    expect(await runCli(["target", t.id, "main"], laisso)).toMatchObject({ code: 0, stdout: "target: the repo's default branch\n" });
+    const json = await runCli(["target", t.id, "release", "--json"], laisso);
+    expect((JSON.parse(json.stdout) as TicketDetail).targetBranch).toBe("release");
+  });
+
+  it("exits 1 with the reason when refused, and with usage when a part is missing", async () => {
+    const { laisso, app } = await laissoWith();
+    await branchWith(app, "release", "release.txt");
+    const t = await admit(laisso, {});
+    app.git(["push", "-q", "origin", t.branch], t.worktree);
+    expect(await runCli(["target", t.id, "release"], laisso)).toMatchObject({ code: 1, stderr: `branch ${t.branch} is on origin; moving it would make the next push diverge, so its Target Branch is fixed\n` });
+    expect(await runCli(["target", t.id], laisso)).toMatchObject({ code: 1, stderr: "usage: laisso target <ticket> <branch>\n" });
   });
 });

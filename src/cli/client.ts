@@ -11,6 +11,7 @@ export interface Client {
   url: string;
   get<T>(route: string): Promise<T>;
   post<T>(route: string, body?: unknown): Promise<T>;
+  put<T>(route: string, body?: unknown): Promise<T>;
   delete<T>(route: string, body?: unknown): Promise<T>;
 }
 
@@ -38,6 +39,7 @@ export function createClient(portFlag?: number): Client {
     url,
     get: (route) => request(route, { method: "GET" }),
     post: (route, body) => request(route, { method: "POST", body: json(body) }),
+    put: (route, body) => request(route, { method: "PUT", body: json(body) }),
     delete: (route, body) => request(route, { method: "DELETE", body: json(body) }),
   };
 }

@@ -218,7 +218,7 @@ describe("a Target Branch change racing a Stage start", () => {
 
   it("refuses a second change while the first runs", async () => {
     let s!: Scene;
-    let second: Promise<unknown> | null = null;
+    let second = null as Promise<unknown> | null;
     s = await scene({ gitFor: slowFetch(() => (second ??= s.retarget.change(s.ticket, "main").catch((e: unknown) => e))) });
     await s.retarget.change(s.ticket, "release");
     expect(((await second) as Error).message).toBe(`Ticket ${s.ticket.id.slice(-8)}'s Target Branch is already being changed; try again`);
