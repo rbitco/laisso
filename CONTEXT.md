@@ -104,7 +104,10 @@ one of its Stages: a Stage of the other Ticket's Pipeline, done, or with
 every Owned PR merged. It gates the first Stage unless it names a later
 one, so earlier Stages can run against work still under way. Once met, a
 Prerequisite stays met, even if either Ticket later Routes backward. A
-Prerequisite that is Abandoned Flags the Tickets that need it.
+Stage threshold (`--after LASSO-12@stage:review`) is met once the other
+Ticket is at that Stage or past it in its pinned Pipeline Version, or done;
+an upgrade to a Version without that Stage Flags the Tickets still waiting
+on it. A Prerequisite that is Abandoned Flags the Tickets that need it.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:
