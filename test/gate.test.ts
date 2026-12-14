@@ -46,6 +46,13 @@ const STAGED = `stages:
     prompt: Ship.
 `;
 
+// A human Stage to put ahead of STAGED's plan, so an upgrade gives the Pipeline a new first Stage.
+const DESIGN = `stages:
+  - name: design
+    human: true
+    prompt: Design.
+`;
+
 async function laissoWith(concurrency = 2) {
   const started = await startLaissoWithRepos({ app: { pipeline: "solo" } }, { concurrency }, { solo: HUMAN, work: HEADLESS, grill: GRILL, staged: STAGED });
   running.push(started.laisso);
@@ -357,12 +364,55 @@ describe("a stage threshold", () => {
     expect(flagged.flag?.reason).toBe("prerequisite.stage_missing");
     expect(flagged.send).toBeNull();
 
-    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, { stage: "ship" })).toMatch(/is Gated: it can only land on plan,/);
+    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, { stage: "ship" })).toMatch(/is Gated: it must land on plan,/);
     const upgraded = await upgrade(laisso, b.id);
     expect(upgraded.stage.name).toBe("plan");
     expect(upgraded.flag?.reason).toBe("prerequisite.stage_missing");
     expect(upgraded.send).toBeNull();
     expect(upgraded.sessions).toEqual([]);
+  });
+
+  it("refuses to leave a Gated Ticket on a Stage its upgrade makes no longer first, and lands it on the new first Stage quietly", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Gated", "staged", [`${short(a.id)}@stage:review`]);
+    await edit(laisso, DESIGN + STAGED.slice("stages:\n".length));
+    // Staying on plan would start the Ticket past design once the gate opens.
+    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, {})).toMatch(/is Gated: it must land on design,/);
+    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, { stage: "plan" })).toMatch(/is Gated: it must land on design,/);
+    const landed = await pull(laisso, b.id, "upgrade", { stage: "design" });
+    expect(landed.stage.name).toBe("design");
+    expect(landed.flag).toBeNull();
+    expect(landed.display.state).toBe("gated");
+    expect(landed.sessions).toEqual([]);
+    // A later notice, once posted, shows none was posted for the landing before it.
+    await pull(laisso, a.id, "done");
+    const bodies = await waitFor(async () => {
+      const all = (await laisso.notifications()).map((n) => n.body);
+      return all.includes("review needs you") ? all : null;
+    }, "the Prerequisite's review notice");
+    expect(bodies).not.toContain("design needs you");
+  });
+
+  it("keeps a Flagged Gated Ticket's Flag when it lands on a new first Stage, and sends no notice", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Gated", "staged", [`${short(a.id)}@stage:review`]);
+    const without = STAGED.replace("  - name: review\n    human: true\n    prompt: Review.\n    routes:\n      back: { to: plan }\n", "");
+    await edit(laisso, without);
+    await upgrade(laisso, a.id);
+    expect((await detailOf(laisso, b.id)).flag?.reason).toBe("prerequisite.stage_missing");
+    await edit(laisso, DESIGN + without.slice("stages:\n".length));
+    const landed = await pull(laisso, b.id, "upgrade", { stage: "design" });
+    expect(landed.stage.name).toBe("design");
+    expect(landed.flag?.reason).toBe("prerequisite.stage_missing");
+    expect(landed.sessions).toEqual([]);
+    await pull(laisso, a.id, "done");
+    const bodies = await waitFor(async () => {
+      const all = (await laisso.notifications()).map((n) => n.body);
+      return all.includes("ship needs you") ? all : null;
+    }, "the Prerequisite's ship notice");
+    expect(bodies).not.toContain("design needs you");
   });
 
   it("stamps the Prerequisite met when the other Ticket reached the Stage, unseen by the Gate, before an upgrade that removes it", async () => {

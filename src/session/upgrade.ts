@@ -135,11 +135,11 @@ export class VersionUpgrade {
     if (landing !== null && !plan.stages.includes(landing)) throw new TriggerError(`${ticket.pipeline} v${plan.to} has no Stage named ${landing}; it has ${plan.stages.join(", ")}`);
     const stays = landing === null || landing === ticket.stage;
     if (stays && !plan.keeps) throw new TriggerError(`${ticket.pipeline} v${plan.to} has no Stage named ${ticket.stage}; pick the Stage the Ticket lands on`);
-    // A Gated Ticket has not started its first Stage: it may move to the new Version's first Stage, never past it,
+    // A Gated Ticket has not started its first Stage: it must end up on the new Version's first Stage, never past it,
     // and keeps its Flag and stays quiet until the Gate opens.
     const gated = progress.gated(ticket);
     const first = plan.stages[0]!;
-    if (gated && !stays && landing !== first) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: it can only land on ${first}, the first Stage of ${ticket.pipeline} v${plan.to}`);
+    if (gated && (landing ?? ticket.stage) !== first) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: it must land on ${first}, the first Stage of ${ticket.pipeline} v${plan.to}`);
     const drop = stays && plan.pick?.dropped ? plan.pick : null;
     if (drop && request.drop !== true) throw new TriggerError(`${drop.dropped}; upgrading drops the ${drop.by ?? "earlier"} pick of it. Confirm with drop: true`);
     // Where the Ticket got to in its old Version, read before the upgrade changes the Stage order a `stage` threshold counts by.
