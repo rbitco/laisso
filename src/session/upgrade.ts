@@ -1,6 +1,7 @@
 import type { LaissoHome } from "../server/home.ts";
 import type { Logger } from "../server/log.ts";
-import type { Tickets, TicketRow } from "../store/tickets.ts";
+import { ticketLabel, type Tickets, type TicketRow } from "../store/tickets.ts";
+import type { Prerequisites } from "../store/prerequisites.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import type { Sessions } from "../store/sessions.ts";
 import type { ChosenBy, Visits } from "../store/visits.ts";
@@ -54,6 +55,8 @@ export interface UpgradeDeps {
   sessions: Sessions;
   visits: Visits;
   progress: Progress;
+  /** Tickets waiting on a Stage of this one, Flagged when the new Version lacks it (LASSO-265). */
+  prerequisites: Prerequisites;
   log: Logger;
   mirror: Mirror;
 }
@@ -148,7 +151,22 @@ export class VersionUpgrade {
       dropped: drop?.route ?? null,
     });
     if (!stays) progress.entered(upgraded, plan.pipeline.stages.find((s) => s.name === landing)!);
+    this.stranded(upgraded, plan.stages);
     this.deps.mirror.pushSoon(upgraded.id);
     return upgraded;
+  }
+
+  /**
+   * Flag, once, each Ticket whose unmet `stage` Prerequisite on this one names a Stage the new Version lacks: it
+   * cannot be met by reaching that Stage now. A Ticket already Flagged is left as it is.
+   */
+  private stranded(upgraded: TicketRow, stages: string[]): void {
+    const { tickets, prerequisites, progress } = this.deps;
+    for (const row of prerequisites.waitingOnStage(upgraded.id)) {
+      if (row.stage === null || stages.includes(row.stage)) continue;
+      const waiting = tickets.get(row.ticket);
+      if (!waiting || waiting.state !== "active" || waiting.flagged_at) continue;
+      void progress.flag(waiting.id, "prerequisite.stage_missing", `${ticketLabel(upgraded)} was upgraded to ${upgraded.pipeline} v${upgraded.pipeline_version}, which has no Stage ${row.stage}`);
+    }
   }
 }

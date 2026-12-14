@@ -18,7 +18,7 @@ import type { PrState } from "../review/feedback.ts";
 import { roundDue, type PrLinkRow, type PrRole, type PrSource } from "../store/links.ts";
 import type { VersionNotice } from "../version-notice.ts";
 import type { PrerequisiteWithTicket, Threshold } from "../store/prerequisites.ts";
-import { waitsOn } from "../intake/prerequisites.ts";
+import { thresholdLabel, waitsOn } from "../intake/prerequisites.ts";
 import { targetLock } from "../intake/retarget.ts";
 
 /** /api/health: which Laisso answered. The version and Laisso home tell an installed Laisso from a dev clone's. */
@@ -213,6 +213,10 @@ export interface PrerequisiteView {
   label: string;
   title: string | null;
   threshold: Threshold;
+  /** The Stage a `stage` threshold names (LASSO-265); null for the others. */
+  stage: string | null;
+  /** The threshold as people read it: `merged`, `done`, or `stage review`. */
+  thresholdLabel: string;
   /** When it was met; once set it stays, whatever either Ticket does after. Null while it waits. */
   metAt: string | null;
   /** The Prerequisite Ticket's own state, so an Abandoned one can be named; null when the Ticket is gone. */
@@ -592,7 +596,8 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   const resume = stage?.kind === "runner" ? (last: SessionRow) => resumeRefusal(stage.name, last, ticketProfile(ctx.profiles, ticket, pipeline!, stage)) : () => null;
   const finished = held || walkOn ? stage : index > 0 ? pipeline!.stages[index - 1]! : null;
   const draft = ticket.holding_since && finished?.kind === "runner" && !finished.human && resumableHeadless(rows, finished.name) ? finished.name : null;
-  const triggers = gated && !ticket.flagged_at ? ticketTriggers(ticket, null, rows, resume) : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
+  // Flagged while Gated (LASSO-265): the only ways out are clearing the Flag, which leaves the Ticket Gated, and Abandon.
+  const triggers = gated ? (ticket.flagged_at ? [{ action: "retry" as const, label: "Clear Flag" }, ...ticketTriggers(ticket, null, rows, resume)] : ticketTriggers(ticket, null, rows, resume)) : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
   return {
     id: ticket.id,
     shortId: shortId(ticket.id),
@@ -655,6 +660,8 @@ function prerequisiteView(p: PrerequisiteWithTicket, baseUrl: string): Prerequis
     label: p.of ? ticketLabel(p.of) : shortId(p.prerequisite),
     title: p.of?.title ?? null,
     threshold: p.threshold,
+    stage: p.stage,
+    thresholdLabel: thresholdLabel(p),
     metAt: p.met_at,
     state: p.of?.state ?? null,
     url: `${baseUrl}/#${p.prerequisite}`,

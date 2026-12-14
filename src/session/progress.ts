@@ -189,7 +189,8 @@ export class Progress {
   /** The Stage a Flag exit acts on: where an active, Flagged Ticket stopped. */
   flaggedStage(ticket: TicketRow): Current {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
-    if (!ticket.flagged_at) this.notGated(ticket);
+    // A Ticket Flagged while Gated (prerequisite.stage_missing) has not started its first Stage: only Retry, which clears the Flag, and Abandon act on it.
+    this.notGated(ticket);
     if (!ticket.flagged_at) throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is not Flagged`);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
