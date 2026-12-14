@@ -109,6 +109,35 @@ describe("changing the Target Branch before the first Stage", () => {
     expect(s.head()).toBe(s.repo.git(["rev-parse", "origin/main"]));
   });
 
+  it("fetches before going back to the default branch, so it starts from origin's latest", async () => {
+    const s = await scene({ target: "release" });
+    // origin/main moves on after the worktree's last fetch.
+    const elsewhere = path.join(path.dirname(s.worktree), "elsewhere");
+    s.repo.git(["clone", "-q", s.repo.origin, elsewhere]);
+    await writeFile(path.join(elsewhere, "later.txt"), "later\n");
+    s.repo.git(["add", "."], elsewhere);
+    s.repo.git(["commit", "-q", "-m", "later"], elsewhere);
+    s.repo.git(["push", "-q", "origin", "main"], elsewhere);
+    const latest = s.repo.git(["rev-parse", "HEAD"], elsewhere);
+    await s.retarget.change(s.tickets.get(s.ticket.id)!, null);
+    expect(s.head()).toBe(latest);
+  });
+
+  it("stores the new target even when setting the upstream fails", async () => {
+    const s = await scene({
+      target: "release",
+      gitFor: (worktree) =>
+        new (class extends Git {
+          override async setUpstream(): Promise<void> {
+            throw new Error("no upstream for you");
+          }
+        })(worktree),
+    });
+    expect((await s.retarget.change(s.ticket, null)).target_branch).toBeNull();
+    expect(s.tickets.get(s.ticket.id)!.target_branch).toBeNull();
+    expect(s.head()).toBe(s.repo.git(["rev-parse", "origin/main"]));
+  });
+
   it("does nothing for the target it already has", async () => {
     const s = await scene({ target: "release" });
     const before = s.tickets.get(s.ticket.id)!;

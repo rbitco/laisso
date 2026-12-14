@@ -75,7 +75,10 @@ export class Retarget {
     this.retargeting.add(ticket.id);
     try {
       const git = this.deps.gitFor?.(ticket.worktree) ?? new Git(ticket.worktree);
-      const name = target?.trim() ? await checkTarget(git, target, ticket.branch, ticket.repo) : null;
+      // Fetched either way, so origin's refs (the new start, the Ticket's own branch) are current.
+      let name: string | null = null;
+      if (target?.trim()) name = await checkTarget(git, target, ticket.branch, ticket.repo);
+      else await git.fetch();
       // Read again: the Ticket may have moved on (Skipped, Abandoned) during the fetch.
       const fresh = tickets.get(ticket.id)!;
       const still = this.lock(fresh);
@@ -95,10 +98,12 @@ export class Retarget {
       if (!newRef) throw new RetargetError(`Target Branch ${newName} exists neither locally nor on origin`);
 
       await git.resetHard(newRef);
-      // Tracking as Intake would have left it: origin's default when started there, else nothing.
-      await git.setUpstream(name === null && newRef.startsWith("origin/") ? newRef : null);
+      // Stored straight after the reset, so the store never names a target the branch no longer starts from.
       const updated = tickets.update(fresh.id, { target_branch: name });
       log.info("ticket.retargeted", { ticket: fresh.id, from: fresh.target_branch, to: name, start: newRef });
+      // Tracking as Intake would have left it: origin's default when started there, else nothing. Best-effort: a push names the branch anyway.
+      const upstream = name === null && newRef.startsWith("origin/") ? newRef : null;
+      await git.setUpstream(upstream).catch((error: unknown) => log.warn("ticket.retarget_upstream_failed", { ticket: fresh.id, upstream, error: String(error) }));
       return updated;
     } finally {
       this.retargeting.delete(ticket.id);
