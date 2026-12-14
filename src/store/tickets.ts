@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { Visits, type Arrival } from "./visits.ts";
 import { Upgrades, type UpgradeRow } from "./upgrades.ts";
+import { Prerequisites, type NewPrerequisite } from "./prerequisites.ts";
 
 export type TicketState = "active" | "done" | "abandoned";
 
@@ -87,6 +88,7 @@ export class Tickets {
   /** A Ticket's Stage and its current Visit move together, so every Stage change goes through here (LASSO-189). */
   private visits: Visits;
   private upgrades: Upgrades;
+  private prerequisites: Prerequisites;
 
   /** `changed` hears of every write, after it lands. */
   constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined) {
@@ -94,10 +96,11 @@ export class Tickets {
     this.changed = changed;
     this.visits = new Visits(db, changed);
     this.upgrades = new Upgrades(db);
+    this.prerequisites = new Prerequisites(db, changed);
   }
 
-  /** A Ticket admitted at its first Stage, on its first Visit. */
-  insert(ticket: NewTicket, now: string = new Date().toISOString()): TicketRow {
+  /** A Ticket admitted at its first Stage, on its first Visit, with any Prerequisites it was given: all of it lands, or none. */
+  insert(ticket: NewTicket, now: string = new Date().toISOString(), prerequisites: NewPrerequisite[] = []): TicketRow {
     together(this.db, () => {
       this.db
         .prepare(
@@ -106,6 +109,7 @@ export class Tickets {
         )
         .run(ticket.id, ticket.repo, ticket.reference, ticket.origin, ticket.prompt, ticket.title, ticket.name ?? null, ticket.body, ticket.pipeline, ticket.pipeline_version, ticket.stage, ticket.branch, ticket.target_branch ?? null, ticket.worktree, now, now);
       this.visits.arrive(ticket.id, ticket.pipeline_version, { stage: ticket.stage, arrived_by: "intake" }, now);
+      this.prerequisites.add(ticket.id, prerequisites, now);
     });
     this.changed(ticket.id);
     return this.get(ticket.id)!;
