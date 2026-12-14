@@ -251,9 +251,13 @@ export class Exits {
     if (refusal) throw new TriggerError(`${refusal.detail}; Extend the Budget first`);
   }
 
-  /** Clear the Flag, act while nothing else can see the Ticket idle, then tell the tracker. */
+  /**
+   * Clear the Flag, act while nothing else can see the Ticket idle, then tell the tracker. Abandoned Prerequisites
+   * are waived first; if another is still unmet, the Flag clears and the Ticket is Gated again without acting.
+   */
   private async cleared(ticket: TicketRow, exit: string, act: (cleared: TicketRow) => Promise<unknown>): Promise<TicketRow> {
     const { progress, tickets } = this.deps;
+    if (await progress.waiveAbandoned(tickets.get(ticket.id) ?? ticket)) return progress.stillGated(ticket.id, exit);
     const cleared = progress.unflag(ticket.id, exit);
     try {
       await act(cleared);

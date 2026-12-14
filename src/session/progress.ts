@@ -15,7 +15,8 @@ import { holdDropped, type Upgrades } from "../store/upgrades.ts";
 import type { CheckRun } from "../artifact/action-check.ts";
 import type { Budgets } from "../budget/budgets.ts";
 import type { Prerequisites } from "../store/prerequisites.ts";
-import { waitsOn } from "../intake/prerequisites.ts";
+import { isMet, waitsOn } from "../intake/prerequisites.ts";
+import { refreshBranch, type Refresh } from "../gate/refresh.ts";
 
 /** What Send to Stage asks for: the target Stage, the human's instructions, and a declared Route to reuse, if any. */
 export interface SendRequest {
@@ -75,6 +76,8 @@ export interface ProgressDeps {
   /** The check run under way with this id (its LAISSO_SESSION), or null: where a check's `laisso route` pick goes. */
   checkRun: (id: string) => CheckRun | null;
   teardown: Teardown;
+  /** Moves an untouched branch to its base's tip when a waiver opens the gate; git unless a test says otherwise. */
+  refresh?: Refresh;
 }
 
 /**
@@ -211,6 +214,14 @@ export class Progress {
     if (!ticket.flagged_at) throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is no longer Flagged`);
     const cleared = this.deps.tickets.update(ticketId, unflagPatch(ticket, new Date().toISOString()));
     this.deps.log.info("ticket.unflagged", { ticket: ticketId, exit, reason: ticket.flag_reason });
+    return cleared;
+  }
+
+  /** An exit whose waiver left another Prerequisite unmet only clears the Flag: the Ticket is Gated again, nothing started. */
+  stillGated(ticketId: string, exit: string): TicketRow {
+    const cleared = this.unflag(ticketId, exit);
+    this.deps.log.info("ticket.gated", { ticket: ticketId, exit, waits_on: this.waitsOn(cleared) });
+    this.deps.mirror.pushSoon(ticketId);
     return cleared;
   }
 
@@ -378,12 +389,14 @@ export class Progress {
     if (request.route !== null && !route) throw new TriggerError(`Stage ${current.stage.name} declares no Route named ${request.route}`);
     if (route && route.to !== target.name) throw new TriggerError(`Route ${request.route} goes to ${route.to}, not ${target.name}`);
     const overridden = this.deps.visits.current(ticket.id)?.picked_route ?? null;
+    // Sent from a Flag, Abandoned Prerequisites are waived too; any other still unmet keeps the Ticket Gated at the target.
+    if (ticket.flagged_at) this.dropAbandoned(ticket);
     this.endHumanSessions(ticket);
     const now = new Date().toISOString();
     const arrival = { stage: target.name, arrived_by: "send" as const, route: request.route, chosen_by: "human" as const, text: route ? (route.replace ?? route.append ?? null) : null, note: request.note, replaces: route?.replace !== undefined };
     const updated = this.deps.tickets.arrive(ticket.id, arrival, { holding_since: null, runnable_since: null, ...unflagPatch(ticket, now) }, now);
     this.deps.log.info("ticket.sent", { ticket: ticket.id, from: current.stage.name, stage: target.name, route: request.route, overridden, flagged: ticket.flagged_at !== null, holding: ticket.holding_since !== null });
-    this.entered(updated, target);
+    if (!this.gated(updated)) this.entered(updated, target);
     this.deps.mirror.pushSoon(updated.id);
     return updated;
   }
@@ -460,8 +473,12 @@ export class Progress {
       if (!verdict.present) throw new ArtifactWarning(stage.artifact, verdict.detail ?? "missing");
     }
     // The check awaited; the Ticket is re-read so a Trigger that landed meanwhile is not applied twice.
-    const fresh = this.deps.tickets.get(ticket.id)!;
+    let fresh = this.deps.tickets.get(ticket.id)!;
     if (fresh.stage !== stage.name) throw new TriggerError(`${stage.name} already finished`);
+    if (fresh.flagged_at) {
+      if (await this.waiveAbandoned(fresh)) return this.stillGated(fresh.id, "done");
+      fresh = this.deps.tickets.get(ticket.id)!;
+    }
     this.endHumanSessions(fresh);
     const visit = this.deps.visits.current(fresh.id);
     const suggested = visit?.picked_by === "agent" ? visit.picked_route : null;
@@ -497,6 +514,10 @@ export class Progress {
    */
   async skip(ticket: TicketRow): Promise<TicketRow> {
     const stage = this.skipStage(ticket);
+    if (ticket.flagged_at) {
+      if (await this.waiveAbandoned(ticket)) return this.stillGated(ticket.id, "skip");
+      ticket = this.deps.tickets.get(ticket.id)!;
+    }
     const declined = ticket.flagged_at ? null : this.heldRoute(ticket, stage);
     this.endHumanSessions(ticket);
     const now = new Date().toISOString();
@@ -507,15 +528,89 @@ export class Progress {
     return this.deps.tickets.get(ticket.id)!;
   }
 
-  /** Abandon: the Ticket leaves Laisso's attention for good (CONTEXT.md: Abandoned). Exits kills its Sessions and tears the worktree down after this. */
+  /**
+   * Abandon: the Ticket leaves Laisso's attention for good (CONTEXT.md: Abandoned). Exits kills its Sessions and tears
+   * the worktree down after this. Each Ticket still waiting on it is Flagged `prerequisite.abandoned`, unless this
+   * Ticket already meets the threshold (its Owned PRs merged, not yet stamped by the Gate): that row is met instead.
+   */
   async abandon(ticket: TicketRow): Promise<TicketRow> {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is already ${ticket.state}`);
+    // Judged while the Ticket is still active, so a merged Prerequisite counts as met.
+    const links = this.deps.links.links(ticket.id);
+    const waiting = this.deps.prerequisites.waitingOn(ticket.id);
+    const met = waiting.filter((row) => isMet(ticket, row.threshold, links));
+    for (const row of met) await this.meetOnAbandon(row.ticket, ticket.id, row.threshold);
     const now = new Date().toISOString();
     const abandoned = this.deps.tickets.update(ticket.id, { state: "abandoned", ended_at: now, holding_since: null, runnable_since: null, ...unflagPatch(ticket, now) });
     this.endHumanSessions(abandoned, "abandon");
     this.deps.log.info("ticket.abandoned", { ticket: ticket.id, stage: ticket.stage, flagged: ticket.flagged_at !== null });
     this.deps.mirror.pushSoon(abandoned.id);
+    for (const row of waiting) if (!met.includes(row)) await this.flagWaiter(row.ticket, abandoned);
     return abandoned;
+  }
+
+  /**
+   * A Prerequisite met at the moment it is Abandoned is stamped, as the Gate would have. The last one opens the gate
+   * here, branch refreshed first, since the Gate will not see an ungated Ticket again.
+   */
+  private async meetOnAbandon(waiterId: string, prerequisite: string, threshold: string): Promise<void> {
+    const waiter = this.deps.tickets.get(waiterId)!;
+    const last = this.deps.prerequisites.unmet(waiterId).every((row) => row.prerequisite === prerequisite);
+    if (last && !waiter.flagged_at) await refreshBranch(waiter, this.deps.log, this.deps.refresh);
+    if (!this.deps.prerequisites.meet(waiterId, prerequisite)) return;
+    this.deps.log.info("gate.met", { ticket: waiterId, prerequisite, threshold });
+    const fresh = this.deps.tickets.get(waiterId)!;
+    if (!last || fresh.flagged_at || fresh.state !== "active") return;
+    const current = this.current(fresh);
+    if ("problem" in current) return;
+    this.deps.log.info("gate.opened", { ticket: waiterId, stage: current.stage.name });
+    this.entered(fresh, current.stage);
+  }
+
+  /**
+   * A Ticket waiting on one just Abandoned is Flagged, naming it. One already Flagged is not notified again; if its
+   * Flag is for an Abandoned Prerequisite, its detail grows to name this one too.
+   */
+  private async flagWaiter(waiterId: string, abandoned: TicketRow): Promise<void> {
+    const waiter = this.deps.tickets.get(waiterId);
+    if (!waiter || waiter.state !== "active") return;
+    this.deps.log.info("prerequisite.abandoned", { ticket: abandoned.id, waiter: waiterId });
+    if (!waiter.flagged_at) return this.flag(waiterId, ABANDONED, `${ticketLabel(abandoned)} was Abandoned`);
+    if (waiter.flag_reason !== ABANDONED) return;
+    this.deps.tickets.update(waiterId, { flag_detail: this.abandonedPrerequisites(waiter).map((t) => `${ticketLabel(t)} was Abandoned`).join("; ") });
+    this.deps.mirror.pushSoon(waiterId);
+  }
+
+  /** The Tickets a Ticket still waits on that were Abandoned. */
+  private abandonedPrerequisites(ticket: Pick<TicketRow, "id">): TicketRow[] {
+    return this.deps.prerequisites
+      .withTickets(ticket.id)
+      .filter((p) => p.met_at === null && p.of?.state === "abandoned")
+      .map((p) => p.of!);
+  }
+
+  /**
+   * Clearing a Flag waives the Ticket's Abandoned Prerequisites: their rows go, as if the human had removed them.
+   * Whatever the Flag's reason, so no exit can leave a Ticket Gated on a Ticket that will never get there. When
+   * nothing is left unmet, the untouched branch is brought up to its base first, as the Gate does when it opens.
+   * Call it after the exit's own checks pass, while the Ticket is still Flagged. True when the Ticket is still Gated.
+   */
+  async waiveAbandoned(ticket: TicketRow): Promise<boolean> {
+    const waived = this.abandonedPrerequisites(ticket);
+    if (!waived.length) return this.gated(ticket);
+    const gone = new Set(waived.map((t) => t.id));
+    const still = this.deps.prerequisites.unmet(ticket.id).some((row) => !gone.has(row.prerequisite));
+    if (!still) await refreshBranch(ticket, this.deps.log, this.deps.refresh);
+    this.dropAbandoned(ticket);
+    return still;
+  }
+
+  /** Delete the Ticket's unmet rows on Abandoned Tickets, logging each waiver. */
+  private dropAbandoned(ticket: Pick<TicketRow, "id">): void {
+    for (const of of this.abandonedPrerequisites(ticket)) {
+      this.deps.prerequisites.drop(ticket.id, of.id);
+      this.deps.log.info("prerequisite.waived", { ticket: ticket.id, prerequisite: of.id });
+    }
   }
 
   async flag(ticketId: string, reason: string, detail: string | null): Promise<void> {
@@ -533,6 +628,9 @@ export class Progress {
     }
   }
 }
+
+/** The Flag reason for a Ticket whose Prerequisite was Abandoned. */
+const ABANDONED = "prerequisite.abandoned";
 
 /** Refuse a Route the Stage does not declare; null (dropping the pick) always passes. */
 function declares(stage: Stage, route: string | null): void {
