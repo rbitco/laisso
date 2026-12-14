@@ -106,8 +106,8 @@ export class Runs {
       await this.deps.progress.flag(ticket.id, "pipeline.missing", problem);
       changes.push({ ticket: ticket.id, summary: `Flagged: ${problem}` });
     }
-    // Free slots are counted afresh before each start: a launch awaits the tracker when it
-    // Flags, and a human Retry or Resume may take a slot meanwhile.
+    // Free slots are counted afresh before each start: a launch awaits the tracker when it Flags,
+    // the base lookup awaits git, and a human Retry or Resume may take a slot meanwhile.
     for (const { ticket, pipeline, stage } of ready) {
       if (this.deps.queue.freeSlots() <= 0) break;
       // The base is resolved before the re-check below, so nothing is awaited between it and the start.

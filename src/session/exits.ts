@@ -144,6 +144,8 @@ export class Exits {
     const held = sessions.running(ticket.id).find((s) => s.mode === "terminal" && s.stage === stage.name)!;
     // Resolved while the terminal still holds the Stage, so the tick cannot start it before launch does.
     const base = stage.repeat ? "" : await baseOf(ticket);
+    // Mark done, Skip, Abandon or another Hand back may have ended the terminal during the lookup.
+    if (!sessions.running(ticket.id).some((s) => s.id === held.id)) throw new TriggerError(`${stage.name} is no longer taken over in a terminal; there is nothing to hand back`);
     sessions.end(held.id, { ended_by: "human", ended_reason: "stop", outcome: null, final_message: "handed back to Laisso", usage: null, cost_usd: null, transcript_path: held.transcript_path });
     log.info("session.handed_back", { session: held.id, ticket: ticket.id, stage: stage.name });
     if (stage.repeat) await tick.run("start");
