@@ -8,10 +8,14 @@ export const GIT_TIMEOUT_MS = 120_000;
 
 export class GitError extends Error {}
 
+/** Short, so a Session never waits long on an unreachable origin to learn its default branch. */
+const BASE_TIMEOUT_MS = 15_000;
+
 /**
  * The branch a Ticket's PRs go into and its work is measured against: its
  * Target Branch, else origin's default as `Git.defaultBranch` finds it (origin/HEAD,
- * else asking the remote). Empty only when origin cannot be reached either.
+ * else asking the remote). Empty when that lookup fails for any reason: origin
+ * unreachable, or reporting no default branch.
  */
 export async function baseOf(ticket: { target_branch?: string | null; worktree: string }): Promise<string> {
   if (ticket.target_branch) return ticket.target_branch;
@@ -26,9 +30,6 @@ export async function baseOf(ticket: { target_branch?: string | null; worktree: 
 export function missingTarget(target: string): string {
   return `Target Branch ${target} exists neither locally nor on origin`;
 }
-
-/** Short, so a Session never waits long on an unreachable origin to learn its default branch. */
-const BASE_TIMEOUT_MS = 15_000;
 
 /** Thin, promise-based git over a checkout. Laisso owns worktrees; Runners never touch them (ADR 0003). */
 export class Git {

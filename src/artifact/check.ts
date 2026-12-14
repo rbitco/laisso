@@ -72,7 +72,7 @@ export async function checkArtifact(
       // A Target Branch is read where Intake started from: origin's copy, else the local branch.
       const base = target ? await git.resolveBranch(target) : `origin/${await git.defaultBranch()}`;
       // The check cannot run, rather than finding no work: Flagged artifact.error, not artifact.missing.
-      if (!base) return { present: false, detail: missingTarget(target!), broken: true };
+      if (target && !base) return { present: false, detail: missingTarget(target), broken: true };
       const count = Number(await git.exec(["rev-list", "--count", `${base}..HEAD`]));
       return count > 0 ? { present: true, detail: null } : { present: false, detail: `no commits on the branch beyond ${base}` };
     } catch (error) {

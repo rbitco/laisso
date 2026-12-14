@@ -110,10 +110,13 @@ export class Runs {
     // Flags, and a human Retry or Resume may take a slot meanwhile.
     for (const { ticket, pipeline, stage } of ready) {
       if (this.deps.queue.freeSlots() <= 0) break;
+      // The base is resolved before the re-check below, so nothing is awaited between it and the start.
+      const base = await baseOf(ticket);
+      if (this.deps.queue.freeSlots() <= 0) break;
       // A human may have moved the Ticket while an earlier launch awaited (a Skip, say): start only what is still due.
       const fresh = this.deps.tickets.get(ticket.id);
       if (!fresh || fresh.state !== "active" || fresh.stage !== stage.name || fresh.holding_since || fresh.flagged_at) continue;
-      changes.push({ ticket: ticket.id, summary: await this.launch(ticket, pipeline, stage, "auto") });
+      changes.push({ ticket: ticket.id, summary: await this.launch(ticket, pipeline, stage, "auto", base) });
     }
     return changes;
   }
@@ -123,8 +126,10 @@ export class Runs {
    * auto-retry and the exits share. Returns the change for the tick log.
    * Nothing is awaited before the Session exists, so a caller that has just
    * unflagged the Ticket leaves no gap in which the tick could start it too.
+   * That is why `base` (see `baseOf`) comes in resolved: the caller awaits it
+   * before it unflags or re-checks the Ticket.
    */
-  async launch(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, startedBy: "auto" | "human", resumeFrom: SessionRow | null = null, base: string | null = null): Promise<string> {
+  async launch(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, startedBy: "auto" | "human", base: string, resumeFrom: SessionRow | null = null): Promise<string> {
     // A repeating Stage runs only as a Round; with none due and none to re-run it waits for the PR.
     const plan = stage.repeat ? this.deps.review.plan(ticket, stage) : null;
     if (stage.repeat && !plan) return `${stage.name}: nothing to address; the PR is polled each tick`;
@@ -141,7 +146,7 @@ export class Runs {
       return `Flagged: ${profile.problem}`;
     }
     try {
-      this.start(ticket, pipeline, stage, profile, startedBy, resumeFrom, plan, base ?? (await baseOf(ticket)));
+      this.start(ticket, pipeline, stage, profile, startedBy, resumeFrom, plan, base);
       return plan ? `started ${stage.name} Round ${plan.round}` : `started ${stage.name}`;
     } catch (error) {
       // The Runner never started, so there is no Session to blame: runner.unavailable, not outcome.*.
@@ -417,7 +422,7 @@ export class Runs {
         // when the cap has been lowered meanwhile the Ticket joins the line instead.
         if (this.deps.queue.freeSlots() > 0) {
           log.info("session.retry", { ticket: ticket.id, stage: next.stage.name, after: row.id, outcome: row.outcome });
-          await this.launch(ticket, next.pipeline, next.stage, "auto", null, base);
+          await this.launch(ticket, next.pipeline, next.stage, "auto", base);
         } else {
           log.info("session.retry_queued", { ticket: ticket.id, stage: next.stage.name, after: row.id, outcome: row.outcome });
           tickets.setRunnableSince(ticket.id, new Date().toISOString());

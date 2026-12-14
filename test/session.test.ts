@@ -298,3 +298,26 @@ describe("a Session of a Ticket with a Target Branch", () => {
     expect(call!.env.LAISSO_BASE).toBe("release");
   });
 });
+
+// LASSO-262 review: the base is resolved before Retry unflags, so a tick during a slow lookup cannot start the Stage too.
+describe("Retry when origin is slow to name its default branch", () => {
+  it("starts one Session and leaves the Ticket unflagged though ticks run meanwhile", async () => {
+    const { laisso, ticket, repos } = await laissoWithTicket();
+    await laisso.runner.script({ stdout: claudeFixture("failed.jsonl"), exit: 1 });
+    await checkNow(laisso);
+    expect((await settled(laisso, ticket.id)).flag).toMatchObject({ reason: "outcome.failed" });
+
+    // No origin/HEAD, and asking origin takes a second.
+    repos.app!.git(["remote", "set-head", "origin", "--delete"]);
+    repos.app!.git(["config", "remote.origin.uploadpack", "sleep 1; git-upload-pack"]);
+    await laisso.runner.script({ stdout: '{"type":"system","subtype":"init","session_id":"ignored"}', hang: true });
+    const retry = laisso.api(`/api/tickets/${ticket.id}/retry`, { method: "POST", body: "{}" });
+    await Promise.all([checkNow(laisso), checkNow(laisso), retry]);
+
+    const d = await detailOf(laisso, ticket.id);
+    expect(d.flag).toBeNull();
+    expect(d.sessions.filter((s) => s.running)).toHaveLength(1);
+    const calls = await laisso.runner.calls();
+    expect(calls.at(-1)!.env.LAISSO_BASE).toBe("main");
+  });
+});

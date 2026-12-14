@@ -92,6 +92,9 @@ export class Actions {
     const id = randomUUID();
     // Built before the Session row is written, so no await sits between the row and its spawn.
     const env = await actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage.name, id, stage.with);
+    // A human may have moved the Ticket while the env was built (a Skip, say): start only what is still due.
+    const fresh = this.deps.tickets.get(ticket.id);
+    if (!fresh || this.deps.progress.dueAction(fresh)?.name !== stage.name) return `${stage.name}: no longer due`;
     // Each run picks afresh: a pick an earlier, failed run left is not this one's.
     if (visits.current(ticket.id)?.picked_route) visits.pick(ticket.id, null);
     const dir = path.join(home.ticketsDir, ticket.id, "sessions");
