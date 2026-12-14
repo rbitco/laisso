@@ -347,6 +347,24 @@ describe("a stage threshold", () => {
     expect((await detailOf(laisso, b.id)).display.state).toBe("running");
   });
 
+  it("keeps a Flagged Gated Ticket on its first Stage, Flagged and without Send to Stage, across its own upgrade", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Gated", "staged", [`${short(a.id)}@stage:review`]);
+    await edit(laisso, STAGED.replace("  - name: review\n    human: true\n    prompt: Review.\n    routes:\n      back: { to: plan }\n", ""));
+    await upgrade(laisso, a.id);
+    const flagged = await detailOf(laisso, b.id);
+    expect(flagged.flag?.reason).toBe("prerequisite.stage_missing");
+    expect(flagged.send).toBeNull();
+
+    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, { stage: "ship" })).toMatch(/is Gated: it can only land on plan,/);
+    const upgraded = await upgrade(laisso, b.id);
+    expect(upgraded.stage.name).toBe("plan");
+    expect(upgraded.flag?.reason).toBe("prerequisite.stage_missing");
+    expect(upgraded.send).toBeNull();
+    expect(upgraded.sessions).toEqual([]);
+  });
+
   it("stamps the Prerequisite met when the other Ticket reached the Stage, unseen by the Gate, before an upgrade that removes it", async () => {
     const { laisso } = await laissoWith();
     const a = await admit(laisso, "Prereq", "staged");

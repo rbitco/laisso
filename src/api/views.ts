@@ -650,8 +650,11 @@ export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail 
   const view = ticketView(ticket, ctx);
   const upgrades = upgradeViews(ctx.upgradesFor(ticket), visits, pipeline);
   const markDone = markDoneView(view, pipeline, ctx.visitsFor(ticket));
-  const prerequisites = ctx.prerequisitesFor(ticket).map((p) => prerequisiteView(p, ctx.baseUrl));
-  const send = view.display.state === "gated" ? null : sendView(ticket, pipeline, sessions);
+  const rows = ctx.prerequisitesFor(ticket);
+  const prerequisites = rows.map((p) => prerequisiteView(p, ctx.baseUrl));
+  // Gated, Flagged or not: the server refuses Send to Stage until the gate opens.
+  const gated = ticket.state === "active" && rows.some((p) => p.met_at === null);
+  const send = gated ? null : sendView(ticket, pipeline, sessions);
   return { ...view, prerequisites, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send, markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx), targetLocked: targetLock(ticket, ctx.sessionsFor(ticket), ctx.visitsFor(ticket)) };
 }
 

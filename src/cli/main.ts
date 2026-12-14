@@ -21,7 +21,7 @@ const USAGE = `usage:
   laisso add <ref | prompt> --target <branch>
                             start the Ticket from that branch and open its PRs against it
   laisso add <ref | prompt> --after <ticket>[@merged|@done|@stage:<name>]
-                            hold its first Stage until that Ticket's PRs merge (or it is done)
+                            hold its first Stage until that Ticket's PRs merge, it reaches the Stage, or it is done
   laisso target <ticket> <branch>
                             change a Ticket's Target Branch before its first Stage starts
   laisso status [ticket]     print the Ledger, or one Ticket's detail
