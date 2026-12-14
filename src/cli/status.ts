@@ -65,6 +65,7 @@ function renderDetail(t: TicketDetail): string {
     `worktree:  ${t.worktree}`,
     `pipeline:  ${t.pipeline}${t.pipelineVersion === null ? "" : " v" + t.pipelineVersion}`,
     `stage:     ${t.stage.label} (${t.stage.index + 1} of ${t.stage.total})`,
+    ...prerequisiteBlock(t),
     ...prBlock(t),
     `budget:    ${budgetLine(t)}`,
     `url:       ${t.url}`,
@@ -81,6 +82,13 @@ function renderDetail(t: TicketDetail): string {
   }
   if (t.sessions.length) lines.push("", "sessions:", ...t.sessions.map((s) => `  ${sessionLine(s)}`));
   return lines.join("\n");
+}
+
+/** The Ticket's Prerequisites, one line each with its threshold and whether it is met; nothing when it has none. */
+function prerequisiteBlock(t: TicketDetail): string[] {
+  if (!t.prerequisites?.length) return [];
+  const met = (p: TicketDetail["prerequisites"][number]) => (p.metAt ? `met ${p.metAt}` : p.state === "abandoned" ? "waiting; Abandoned" : "waiting");
+  return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.threshold.padEnd(6)}  ${met(p)}`)];
 }
 
 /** The Ticket's PRs, one line each with its role and URL, Owned first; one line saying none when it has none. */

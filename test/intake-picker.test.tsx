@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup, within } from "@testing-library/react";
+import { render, screen, cleanup, within, fireEvent, waitFor } from "@testing-library/react";
 import { DEFAULT_CONFIG } from "../src/server/config.ts";
 import type { PipelineListing } from "../src/api/views.ts";
 import type { Detection } from "../src/intake/detect.ts";
@@ -54,5 +54,23 @@ describe("the Intake picker", () => {
     expect(within(broken).getByText("does not load")).toBeTruthy();
     const chosen = screen.getByRole("radio", { name: /^default/ }) as HTMLInputElement;
     expect(chosen.checked).toBe(true);
+  });
+
+  it("sends the Prerequisites field as after with the Ticket (LASSO-263)", async () => {
+    const posted: unknown[] = [];
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url === "/api/config") return json({ config: { ...DEFAULT_CONFIG, repos: {} } });
+      if (url === "/api/pipelines") return json([listing("default")]);
+      if (url === "/api/tickets" && init?.method === "POST") posted.push(JSON.parse(String(init.body)));
+      return json({});
+    });
+    const detection: Detection = { kind: "prompt", reference: null, repo: { suggestion: "app", choices: ["app"] }, pipeline: { suggestion: "default", choices: ["default"], byRepo: {} }, title: null, branch: null, target: null, notes: [] };
+    render(<ConfirmIntake detected={{ input: "Fix it", detection }} onCancel={() => {}} onAdded={() => {}} />);
+    const field = (await screen.findByText("Prerequisites")).closest("label")!.querySelector("input")!;
+    fireEvent.change(field, { target: { value: "LASSO-12, 4F3K9QZ2@done" } });
+    fireEvent.submit(field.closest("form")!);
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ input: "Fix it", after: "LASSO-12, 4F3K9QZ2@done" });
   });
 });

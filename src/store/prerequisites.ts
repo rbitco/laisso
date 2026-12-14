@@ -1,0 +1,102 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { TicketRow } from "./tickets.ts";
+
+/** How far a Prerequisite must get: `merged`, every Owned PR merged (or the Ticket done); `done`, the Ticket done. */
+export type Threshold = "merged" | "done";
+
+export const THRESHOLDS: readonly Threshold[] = ["merged", "done"];
+
+/** One Prerequisite of a Ticket (CONTEXT.md: Prerequisite). Once `met_at` is set it is never cleared. */
+export interface PrerequisiteRow {
+  ticket: string;
+  /** The id of the Ticket that must reach the threshold. */
+  prerequisite: string;
+  threshold: Threshold;
+  met_at: string | null;
+  created_at: string;
+}
+
+/** A Prerequisite as it is shown: the row with the Prerequisite Ticket beside it. */
+export interface PrerequisiteWithTicket extends PrerequisiteRow {
+  of: TicketRow | null;
+}
+
+/** What Intake records for each Prerequisite: already met ones carry when that was seen. */
+export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold" | "met_at">;
+
+/**
+ * A Ticket's Prerequisites (LASSO-263). A Ticket is Gated while it is active
+ * and any of its Prerequisites is unmet. `meet` stamps a row once; nothing
+ * clears it, so a met Prerequisite never re-gates.
+ */
+export class Prerequisites {
+  private db: DatabaseSync;
+  private changed: (ticket: string) => void;
+
+  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined) {
+    this.db = db;
+    this.changed = changed;
+  }
+
+  /** Record a Ticket's Prerequisites; `Tickets.insert` calls this inside the write that makes the Ticket. */
+  add(ticket: string, rows: NewPrerequisite[], now: string = new Date().toISOString()): void {
+    const insert = this.db.prepare(`INSERT INTO prerequisites (ticket, prerequisite, threshold, met_at, created_at) VALUES (?, ?, ?, ?, ?)`);
+    for (const row of rows) insert.run(ticket, row.prerequisite, row.threshold, row.met_at, now);
+  }
+
+  /** The Ticket's Prerequisites, in the order they were given. */
+  forTicket(ticket: string): PrerequisiteRow[] {
+    return this.db.prepare(`SELECT * FROM prerequisites WHERE ticket = ? ORDER BY created_at, rowid`).all(ticket) as unknown as PrerequisiteRow[];
+  }
+
+  /** The Ticket's Prerequisites, each with its Ticket, for display. */
+  withTickets(ticket: string): PrerequisiteWithTicket[] {
+    const get = this.db.prepare(`SELECT * FROM tickets WHERE id = ?`);
+    return this.forTicket(ticket).map((row) => ({ ...row, of: (get.get(row.prerequisite) as TicketRow | undefined) ?? null }));
+  }
+
+  /** The Ticket's Prerequisites not yet met. */
+  unmet(ticket: string): PrerequisiteRow[] {
+    return this.forTicket(ticket).filter((row) => row.met_at === null);
+  }
+
+  /** Whether the Ticket is Gated: active, with a Prerequisite not yet met. */
+  gated(ticket: Pick<TicketRow, "id" | "state">): boolean {
+    if (ticket.state !== "active") return false;
+    return this.db.prepare(`SELECT 1 FROM prerequisites WHERE ticket = ? AND met_at IS NULL LIMIT 1`).get(ticket.id) !== undefined;
+  }
+
+  /** The ids of every active Ticket that is Gated, oldest first. */
+  gatedTickets(): string[] {
+    const rows = this.db
+      .prepare(`SELECT DISTINCT t.id, t.created_at FROM prerequisites p JOIN tickets t ON t.id = p.ticket WHERE p.met_at IS NULL AND t.state = 'active' ORDER BY t.created_at`)
+      .all() as Array<{ id: string }>;
+    return rows.map((r) => r.id);
+  }
+
+  /** Mark one Prerequisite met; a row already met keeps the time it was first met. True when this call met it. */
+  meet(ticket: string, prerequisite: string, now: string = new Date().toISOString()): boolean {
+    const done = this.db.prepare(`UPDATE prerequisites SET met_at = ? WHERE ticket = ? AND prerequisite = ? AND met_at IS NULL`).run(now, ticket, prerequisite);
+    if (done.changes) this.changed(ticket);
+    return done.changes > 0;
+  }
+
+  /**
+   * Whether making `prerequisite` a Prerequisite of `ticket` would close a
+   * loop: `ticket` is the Prerequisite itself, or is reachable from it by
+   * following Prerequisites. Met rows count too: the edge is still there.
+   */
+  wouldCycle(ticket: string, prerequisite: string): boolean {
+    const next = this.db.prepare(`SELECT prerequisite FROM prerequisites WHERE ticket = ?`);
+    const seen = new Set<string>();
+    const stack = [prerequisite];
+    while (stack.length) {
+      const at = stack.pop()!;
+      if (at === ticket) return true;
+      if (seen.has(at)) continue;
+      seen.add(at);
+      for (const row of next.all(at) as Array<{ prerequisite: string }>) stack.push(row.prerequisite);
+    }
+    return false;
+  }
+}

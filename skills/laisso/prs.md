@@ -77,6 +77,30 @@ Every Session's preamble names it and `$LAISSO_BASE` holds it, so open each
 PR against it: `gh pr create --base "$LAISSO_BASE"`. Laisso does nothing
 further to keep stacked Tickets in step.
 
+## Waiting on another Ticket
+
+`laisso add ... --after <ticket>[@merged|@done]` (repeatable; the dashboard's
+Prerequisites field takes the same list) makes the new Ticket's first Stage
+wait on each named Ticket, a **Prerequisite**. `<ticket>` is a tracker
+reference, id or short id. `@merged`, the default, is met once that Ticket has at
+least one Owned PR and every one is merged, or it is done; `@done` only once
+it is done. Intake refuses a Ticket that matches nothing, an Abandoned one,
+and one that would make a cycle.
+
+While any Prerequisite is unmet the Ticket is **Gated**: it takes no
+concurrency slot, never queues and runs nothing. Only Abandon works on it;
+every other Trigger answers `Ticket X is Gated: waits on ...`. `laisso status
+<ticket>` lists each Prerequisite under `after:` as met or waiting. Laisso
+rechecks every Tick and starts the first Stage once all are met; a met
+Prerequisite stays met. If the branch has no commits of its own yet, it is
+reset to the fresh tip of its base first.
+
+A Gated Ticket stays Gated when a Prerequisite is Abandoned; its why line
+says so. Abandon it, or intake it again without that `--after`.
+
+To build on another Ticket's unmerged work instead, start from its branch
+with `--target` (above) rather than waiting.
+
 ## Reviewing someone else's PR
 
 `laisso add "<what to look for>" --pr owner/repo#N --pipeline pr-review`

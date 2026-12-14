@@ -138,6 +138,7 @@ main { padding: 16px; }
 .pill.quiet, .pill.done { background: var(--good-bg); color: var(--good); }
 .pill.watching { background: var(--wait-bg); color: var(--wait); }
 .pill.abandoned { background: var(--surface2); color: var(--muted); }
+.pill.gated { background: var(--surface2); color: var(--ink); border: 1px dashed var(--muted); }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
 .dot.flagged { background: var(--crit); }
 .dot.needs_you, .dot.holding, .dot.ready { background: var(--amber); }
@@ -145,6 +146,7 @@ main { padding: 16px; }
 .dot.running { animation: pulse var(--pulse) infinite; }
 .dot.quiet, .dot.done { background: var(--good); }
 .dot.watching { background: var(--wait); }
+.dot.gated { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 
 /* layout: the Ledger, collapsing to a sidebar when a detail is open */
 .dwrap { display: grid; grid-template-columns: 1fr; gap: 16px; align-items: start; }

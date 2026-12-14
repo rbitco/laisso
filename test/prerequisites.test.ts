@@ -1,0 +1,139 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Store } from "../src/store/store.ts";
+import { Tickets, type NewTicket } from "../src/store/tickets.ts";
+import { Prerequisites } from "../src/store/prerequisites.ts";
+import { afterList, isMet, parseAfter, waitsOn } from "../src/intake/prerequisites.ts";
+
+// Prerequisites (LASSO-263): the store, and the pure rules Intake and the Gate share.
+const dirs: string[] = [];
+const stores: Store[] = [];
+afterEach(async () => {
+  while (stores.length) stores.pop()!.close();
+  while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
+});
+
+async function open(): Promise<{ tickets: Tickets; prerequisites: Prerequisites; changed: string[] }> {
+  const dir = await mkdtemp(path.join(tmpdir(), "laisso-prereq-"));
+  dirs.push(dir);
+  const store = new Store(path.join(dir, "laisso.db"));
+  stores.push(store);
+  const changed: string[] = [];
+  return { tickets: new Tickets(store.db, (t) => changed.push(t)), prerequisites: new Prerequisites(store.db, (t) => changed.push(t)), changed };
+}
+
+const ticket = (id: string): NewTicket => ({ id, repo: "r", reference: null, origin: "prompt", prompt: id, title: id, body: null, pipeline: "work", pipeline_version: null, stage: "plan", branch: `b-${id}`, worktree: `/w/${id}` });
+
+describe("parseAfter", () => {
+  it("defaults the threshold to merged and takes @merged and @done", () => {
+    expect(parseAfter("LASSO-12")).toEqual({ key: "LASSO-12", threshold: "merged" });
+    expect(parseAfter("LASSO-12@merged")).toEqual({ key: "LASSO-12", threshold: "merged" });
+    expect(parseAfter(" 4F3K9QZ2@done ")).toEqual({ key: "4F3K9QZ2", threshold: "done" });
+    expect(parseAfter("owner/app#4@done")).toEqual({ key: "owner/app#4", threshold: "done" });
+  });
+
+  it("refuses an unknown threshold and an empty Ticket", () => {
+    expect(parseAfter("LASSO-12@shipped")).toEqual({ problem: "--after LASSO-12@shipped: the threshold must be @merged or @done, not @shipped" });
+    expect(parseAfter("@done")).toEqual({ problem: "--after @done names no Ticket" });
+  });
+
+  it("splits the dashboard field on commas and spaces", () => {
+    expect(afterList("LASSO-12, 4F3K9QZ2@done  X")).toEqual(["LASSO-12", "4F3K9QZ2@done", "X"]);
+    expect(afterList(["A", "B@done"])).toEqual(["A", "B@done"]);
+    expect(afterList(undefined)).toEqual([]);
+  });
+});
+
+describe("isMet", () => {
+  const merged = { role: "owned" as const, state: "MERGED" as const };
+  const open = { role: "owned" as const, state: "OPEN" as const };
+  it("is met by a done Ticket for either threshold", () => {
+    expect(isMet({ state: "done" }, "merged", [])).toBe(true);
+    expect(isMet({ state: "done" }, "done", [])).toBe(true);
+  });
+
+  it("is met for merged only when the Ticket has Owned PRs and every one merged", () => {
+    expect(isMet({ state: "active" }, "merged", [merged, merged])).toBe(true);
+    expect(isMet({ state: "active" }, "done", [merged])).toBe(false);
+    expect(isMet({ state: "active" }, "merged", [])).toBe(false);
+    expect(isMet({ state: "active" }, "merged", [merged, open])).toBe(false);
+    // A Referenced PR is not the Ticket's own work.
+    expect(isMet({ state: "active" }, "merged", [{ role: "referenced", state: "MERGED" }])).toBe(false);
+  });
+
+  it("is never met by an Abandoned Ticket", () => {
+    expect(isMet({ state: "abandoned" }, "merged", [merged])).toBe(false);
+  });
+});
+
+describe("waitsOn", () => {
+  it("lists each Prerequisite with its threshold and names the Abandoned ones", () => {
+    const a = { id: "01AAAAAAAAAAAAAAAAAAAAAAAA", name: null, reference: "LASSO-12", state: "abandoned" as const };
+    const b = { id: "01BBBBBBBBBBBBBBBB4F3K9QZ2", name: null, reference: null, state: "active" as const };
+    expect(waitsOn([{ of: a, prerequisite: a.id, threshold: "merged" }, { of: b, prerequisite: b.id, threshold: "done" }])).toBe("LASSO-12 (merged), 4F3K9QZ2 (done); LASSO-12 was Abandoned");
+  });
+});
+
+describe("the Prerequisites store", () => {
+  it("records Prerequisites with the Ticket, and a Ticket is Gated only while one is unmet and it is active", async () => {
+    const { tickets, prerequisites } = await open();
+    tickets.insert(ticket("A"));
+    tickets.insert(ticket("B"));
+    tickets.insert(ticket("C"), "2026-12-14T10:00:00Z", [
+      { prerequisite: "A", threshold: "merged", met_at: null },
+      { prerequisite: "B", threshold: "done", met_at: "2026-12-14T10:00:00Z" },
+    ]);
+    expect(prerequisites.forTicket("C").map((r) => [r.prerequisite, r.threshold, r.met_at])).toEqual([
+      ["A", "merged", null],
+      ["B", "done", "2026-12-14T10:00:00Z"],
+    ]);
+    expect(prerequisites.unmet("C").map((r) => r.prerequisite)).toEqual(["A"]);
+    expect(prerequisites.gated(tickets.get("C")!)).toBe(true);
+    expect(prerequisites.gated(tickets.get("A")!)).toBe(false);
+    expect(prerequisites.gatedTickets()).toEqual(["C"]);
+
+    expect(prerequisites.meet("C", "A", "2026-12-14T11:00:00Z")).toBe(true);
+    expect(prerequisites.gated(tickets.get("C")!)).toBe(false);
+    // Met stays met: a second meet keeps the first time.
+    expect(prerequisites.meet("C", "A", "2026-12-14T12:00:00Z")).toBe(false);
+    expect(prerequisites.forTicket("C")[0]!.met_at).toBe("2026-12-14T11:00:00Z");
+  });
+
+  it("is not Gated once the Ticket is no longer active", async () => {
+    const { tickets, prerequisites } = await open();
+    tickets.insert(ticket("A"));
+    tickets.insert(ticket("C"), undefined, [{ prerequisite: "A", threshold: "merged", met_at: null }]);
+    tickets.update("C", { state: "abandoned" });
+    expect(prerequisites.gated(tickets.get("C")!)).toBe(false);
+    expect(prerequisites.gatedTickets()).toEqual([]);
+  });
+
+  it("lands the Ticket and its Prerequisites together, or neither", async () => {
+    const { tickets, prerequisites } = await open();
+    // A Prerequisite that names no Ticket breaks the foreign key: the Ticket is not made either.
+    expect(() => tickets.insert(ticket("C"), undefined, [{ prerequisite: "NOPE", threshold: "merged", met_at: null }])).toThrow();
+    expect(tickets.get("C")).toBeNull();
+    expect(prerequisites.forTicket("C")).toEqual([]);
+  });
+
+  it("finds a direct and a transitive cycle, and not a diamond", async () => {
+    const { tickets, prerequisites } = await open();
+    for (const id of ["A", "B", "C", "D"]) tickets.insert(ticket(id));
+    const edge = (from: string, to: string) => prerequisites.add(from, [{ prerequisite: to, threshold: "merged", met_at: null }]);
+    edge("A", "B");
+    expect(prerequisites.wouldCycle("B", "A")).toBe(true);
+    expect(prerequisites.wouldCycle("A", "A")).toBe(true);
+    edge("B", "C");
+    expect(prerequisites.wouldCycle("C", "A")).toBe(true);
+    // A diamond: A needs B and D, both need C. C → nothing is not a loop, and D → C is not either.
+    edge("A", "D");
+    expect(prerequisites.wouldCycle("D", "C")).toBe(false);
+    edge("D", "C");
+    expect(prerequisites.wouldCycle("A", "C")).toBe(false);
+    // A met Prerequisite is still an edge.
+    prerequisites.meet("B", "C");
+    expect(prerequisites.wouldCycle("C", "B")).toBe(true);
+  });
+});

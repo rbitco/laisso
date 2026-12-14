@@ -335,6 +335,20 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
   (db) => {
     db.exec(`ALTER TABLE tickets ADD COLUMN target_branch TEXT;`);
   },
+  // Prerequisites (LASSO-263): other Tickets that must reach a threshold before a Ticket's first Stage starts; met_at, once set, stays.
+  (db) => {
+    db.exec(`
+      CREATE TABLE prerequisites (
+        ticket TEXT NOT NULL REFERENCES tickets (id),
+        prerequisite TEXT NOT NULL REFERENCES tickets (id),
+        threshold TEXT NOT NULL CHECK (threshold IN ('merged', 'done')),
+        met_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (ticket, prerequisite)
+      );
+      CREATE INDEX prerequisites_prerequisite ON prerequisites (prerequisite);
+    `);
+  },
 ];
 
 /**

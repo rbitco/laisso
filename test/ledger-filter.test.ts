@@ -62,7 +62,7 @@ describe("the Ledger's state filter", () => {
   });
 
   it("says how many states show", () => {
-    expect(filterLabel(DEFAULT_HIDDEN)).toBe("8 of 10 states");
+    expect(filterLabel(DEFAULT_HIDDEN)).toBe("9 of 11 states");
     expect(filterLabel(set())).toBe("All states");
   });
 

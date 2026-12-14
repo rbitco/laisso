@@ -1,6 +1,6 @@
 import type { LaissoHome } from "../server/home.ts";
 import type { Logger } from "../server/log.ts";
-import type { Tickets, TicketRow } from "../store/tickets.ts";
+import { ticketLabel, type Tickets, type TicketRow } from "../store/tickets.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import type { Sessions, EndedReason } from "../store/sessions.ts";
 import { checkOf, type Visits } from "../store/visits.ts";
@@ -14,6 +14,8 @@ import { decide, heldRoute, startLabel, type Exit, type RoutePick, type TakeRout
 import { holdDropped, type Upgrades } from "../store/upgrades.ts";
 import type { CheckRun } from "../artifact/action-check.ts";
 import type { Budgets } from "../budget/budgets.ts";
+import type { Prerequisites } from "../store/prerequisites.ts";
+import { waitsOn } from "../intake/prerequisites.ts";
 
 /** What Send to Stage asks for: the target Stage, the human's instructions, and a declared Route to reuse, if any. */
 export interface SendRequest {
@@ -61,6 +63,8 @@ export interface ProgressDeps {
   budgets: Budgets;
   /** Each Version upgrade, where a dropped Route pick is kept. */
   upgrades: Upgrades;
+  /** Each Ticket's Prerequisites: while one is unmet the Ticket is Gated and nothing starts. */
+  prerequisites: Prerequisites;
   log: Logger;
   notifier: Notifier;
   mirror: Mirror;
@@ -126,22 +130,41 @@ export class Progress {
     return current.stage;
   }
 
-  /** Nothing stops the tick from acting on this Ticket: active, not Flagged, not holding, no Session running. */
+  /** Nothing stops the tick from acting on this Ticket: active, not Flagged, not holding, not Gated, no Session running. */
   private idle(ticket: TicketRow): boolean {
-    return ticket.state === "active" && !ticket.flagged_at && !ticket.holding_since && this.deps.sessions.running(ticket.id).length === 0;
+    return ticket.state === "active" && !ticket.flagged_at && !ticket.holding_since && !this.gated(ticket) && this.deps.sessions.running(ticket.id).length === 0;
   }
 
-  /** A Ticket just admitted: its first Stage is current, and the tracker learns of it in the background. */
+  /** Whether the Ticket is Gated: active, with a Prerequisite not yet met (CONTEXT.md: Gated). */
+  gated(ticket: Pick<TicketRow, "id" | "state">): boolean {
+    return this.deps.prerequisites.gated(ticket);
+  }
+
+  /** What a Gated Ticket waits on: `LASSO-12 (merged), 4F3K9QZ2 (done)`, with any that was Abandoned named. */
+  waitsOn(ticket: Pick<TicketRow, "id">): string {
+    return waitsOn(this.deps.prerequisites.withTickets(ticket.id).filter((p) => p.met_at === null));
+  }
+
+  /** Refuse every Trigger but Abandon while the Ticket is Gated. */
+  private notGated(ticket: TicketRow): void {
+    if (this.gated(ticket)) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: waits on ${this.waitsOn(ticket)}`);
+  }
+
+  /**
+   * A Ticket just admitted: its first Stage is current, and the tracker learns of it in the background. A Gated
+   * Ticket's human first Stage needs no one yet: the Gate calls `entered` when it opens.
+   */
   async admitted(ticket: TicketRow): Promise<void> {
     const current = this.current(ticket);
-    if (!("problem" in current)) this.entered(ticket, current.stage);
+    if (!("problem" in current) && !this.gated(ticket)) this.entered(ticket, current.stage);
     this.deps.mirror.pushSoon(ticket.id);
   }
 
-  /** The current Stage of an active, unflagged Ticket, or the TriggerError that says why a Trigger cannot pull. */
+  /** The current Stage of an active, unflagged, ungated Ticket, or the TriggerError that says why a Trigger cannot pull. */
   currentForTrigger(ticket: TicketRow): Current {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
     if (ticket.flagged_at) throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is Flagged; clear the Flag first`);
+    this.notGated(ticket);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
     return current;
@@ -166,6 +189,7 @@ export class Progress {
   /** The Stage a Flag exit acts on: where an active, Flagged Ticket stopped. */
   flaggedStage(ticket: TicketRow): Current {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
+    if (!ticket.flagged_at) this.notGated(ticket);
     if (!ticket.flagged_at) throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is not Flagged`);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
@@ -343,6 +367,7 @@ export class Progress {
    */
   send(ticket: TicketRow, request: SendRequest): TicketRow {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
+    if (!ticket.flagged_at) this.notGated(ticket);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
     const running = this.deps.sessions.running(ticket.id).find((s) => s.mode !== "terminal");

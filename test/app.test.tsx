@@ -42,7 +42,7 @@ const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOStri
 
 function ticket(id: string): TicketDetail {
   return {
-    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null,
+    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null, prerequisites: [],
     pipeline: "default", pipelineVersion: 2,
     stage: { name: "plan", kind: "runner", label: "plan", human: false, index: 0, total: 1, repeat: false, override: null },
     state: "active", flag: null, prs: [], display: { state: "quiet", label: "Quiet", why: "waiting" }, queue: null, triggers: [], budget: BUDGET,
@@ -357,7 +357,7 @@ describe("intake", () => {
     await user.type(target, " release ");
     await user.click(within(confirm).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(document.querySelector('[data-role="confirm"]')).toBeNull());
-    expect(laisso.sent.find((s) => s.method === "POST" && s.route === "/api/tickets")!.body).toEqual({ input: "APP-7", repo: "web", pipeline: "frontend", name: "Login fix", target: "release" });
+    expect(laisso.sent.find((s) => s.method === "POST" && s.route === "/api/tickets")!.body).toEqual({ input: "APP-7", repo: "web", pipeline: "frontend", name: "Login fix", target: "release", after: null });
     expect(notice().textContent).toBe("checked out existing branch app-7-fix");
     expect((screen.getByRole("textbox", { name: "Intake" }) as HTMLInputElement).value).toBe("");
     expect(location.hash).toBe("");
@@ -578,7 +578,7 @@ describe("the Ledger's state filter", () => {
     render(<App />);
     await screen.findByText("Ticket A");
     expect(screen.queryByRole("checkbox", { name: "Show done and Abandoned" })).toBeNull();
-    expect(button().textContent).toBe("8 of 10 states ▾");
+    expect(button().textContent).toBe("9 of 11 states ▾");
     expect(notShowing()).toBe("Not showing Done and Abandoned");
   });
 
@@ -596,7 +596,7 @@ describe("the Ledger's state filter", () => {
     expect(within(menu).getByRole<HTMLInputElement>("checkbox", { name: "Done" }).checked).toBe(false);
     await user.click(within(menu).getByRole("checkbox", { name: "Quiet" }));
     expect(ids()).toEqual(["B"]);
-    expect(button().textContent).toBe("7 of 10 states ▾");
+    expect(button().textContent).toBe("8 of 11 states ▾");
     expect(notShowing()).toBe("Not showing 1 Quiet, Done and Abandoned");
     expect(kept.get("laisso.ledgerHidden")).toBe('["quiet","done","abandoned"]');
   });
@@ -614,7 +614,7 @@ describe("the Ledger's state filter", () => {
     expect(button().textContent).toBe("All states ▾");
     expect(notShowing()).toBe("");
     await user.click(screen.getByRole("button", { name: "Reset" }));
-    expect(button().textContent).toBe("8 of 10 states ▾");
+    expect(button().textContent).toBe("9 of 11 states ▾");
   });
 
   it("closes on Escape and on a click outside", async () => {
@@ -637,7 +637,7 @@ describe("the Ledger's state filter", () => {
     render(<App />);
     await screen.findByText("Ticket B");
     expect(ids()).toEqual(["B"]);
-    expect(button().textContent).toBe("9 of 10 states ▾");
+    expect(button().textContent).toBe("10 of 11 states ▾");
     // Done and Abandoned are shown, so both are read.
     expect(laisso.gets("/api/tickets?ended=done,abandoned")).toBeGreaterThan(0);
     go("#B");

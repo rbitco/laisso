@@ -167,6 +167,22 @@ export class Git {
     return true;
   }
 
+  /**
+   * Run in a Ticket's worktree. After a fetch, move its branch to the fresh tip of `base` (a
+   * Target Branch, else origin's default), but only when the branch has no
+   * commits of its own beyond it and nothing uncommitted: work is never moved.
+   * Returns `refreshed` when the branch now sits at the base tip, `kept` otherwise.
+   */
+  async refreshUntouched(base: string | null): Promise<"refreshed" | "kept"> {
+    await this.fetch();
+    const ref = base ? await this.resolveBranch(base) : `origin/${await this.defaultBranch()}`;
+    if (!ref) throw new GitError(missingTarget(base!));
+    if ((await this.exec(["rev-list", "--count", `${ref}..HEAD`])) !== "0") return "kept";
+    if (await this.exec(["status", "--porcelain"])) return "kept";
+    await this.exec(["reset", "--quiet", "--hard", ref]);
+    return "refreshed";
+  }
+
   /** Whether the checkout has uncommitted changes to tracked files; untracked files don't count. */
   async dirty(): Promise<boolean> {
     return (await this.exec(["status", "--porcelain", "--untracked-files=no"])) !== "";

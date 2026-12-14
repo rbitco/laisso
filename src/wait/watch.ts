@@ -52,7 +52,8 @@ export class Watch {
     for (const ticket of this.deps.tickets.list()) {
       const current = this.deps.progress.current(ticket);
       if ("problem" in current || current.stage.kind !== "wait") continue;
-      if (ticket.flagged_at || ticket.holding_since || this.deps.checks.running(ticket.id) || this.deps.busy?.(ticket.id)) continue;
+      // A Gated Ticket's wait Stage has not started: its check waits on the Prerequisites too.
+      if (ticket.flagged_at || ticket.holding_since || this.deps.progress.gated(ticket) || this.deps.checks.running(ticket.id) || this.deps.busy?.(ticket.id)) continue;
       due.push({ ticket, stage: current.stage });
     }
     const byId = new Map(due.map((d) => [d.ticket.id, d]));

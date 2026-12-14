@@ -14,6 +14,8 @@ export interface AddOptions {
   prs?: string[];
   /** The Target Branch; omitted, the repo's default branch. */
   target?: string;
+  /** Prerequisites: `<ticket>`, `<ticket>@merged` or `<ticket>@done`; the first Stage waits until each is met. */
+  after?: string[];
 }
 
 /** `laisso add`: server-side detection, one confirmation, then the new Ticket's id, name, and URL. */
@@ -22,7 +24,7 @@ export async function add(opts: AddOptions): Promise<number> {
   try {
     const input = opts.input.trim();
     if (!input) throw new Error("usage: laisso add <reference | prompt>");
-    const detection = await client.post<Detection>("/api/intake/detect", { input, repo: opts.repo, prs: opts.prs, target: opts.target });
+    const detection = await client.post<Detection>("/api/intake/detect", { input, repo: opts.repo, prs: opts.prs, target: opts.target, after: opts.after });
     const say = opts.json ? console.error : console.log;
     say(`${detection.kind}${detection.reference ? ` ${detection.reference}` : ""}: ${detection.title ?? input}`);
 
@@ -38,7 +40,7 @@ export async function add(opts: AddOptions): Promise<number> {
     say(`pipeline: ${pipeline}`);
     // A reference's branch, and the Target Branch's check, are only known once the repo is; ask again when the picker chose it.
     const unsettled = (detection.reference && !detection.branch) || (opts.target && !detection.target);
-    const settled = unsettled ? await client.post<Detection>("/api/intake/detect", { input, repo, prs: opts.prs, target: opts.target }) : detection;
+    const settled = unsettled ? await client.post<Detection>("/api/intake/detect", { input, repo, prs: opts.prs, target: opts.target, after: opts.after }) : detection;
     if (settled.branch) say(`branch: ${settled.branch.name}`);
     if (settled.target) say(`target: ${settled.target.name}${settled.target.isDefault ? " (the default branch)" : ""}`);
     for (const note of settled.notes) say(note);
@@ -51,12 +53,13 @@ export async function add(opts: AddOptions): Promise<number> {
       }
     }
 
-    const ticket = await client.post<IntakeResult>("/api/tickets", { input, repo, pipeline, prs: opts.prs, target: opts.target });
+    const ticket = await client.post<IntakeResult>("/api/tickets", { input, repo, pipeline, prs: opts.prs, target: opts.target, after: opts.after });
     if (opts.json) {
       console.log(JSON.stringify(ticket, null, 2));
       return 0;
     }
     console.log(`${ticket.id}  ${ticket.title}`);
+    if (ticket.display.state === "gated") console.log(`Gated: ${ticket.display.why}`);
     console.log(ticket.url);
     return 0;
   } catch (error) {

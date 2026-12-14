@@ -186,6 +186,7 @@ describe("the Visits migration", () => {
         UPDATE tickets SET
           artifact_checks = NULLIF((SELECT json_group_object(stage, json(check_result)) FROM visits WHERE ticket = tickets.id AND check_result IS NOT NULL), '{}'),
           skipped_stages = NULLIF((SELECT json_group_object(stage, skipped_at) FROM visits WHERE ticket = tickets.id AND skipped_at IS NOT NULL), '{}');
+        DROP TABLE prerequisites;
         ALTER TABLE tickets DROP COLUMN target_branch;
         DROP TABLE upgrades;
         DROP INDEX sessions_visit;
@@ -193,7 +194,7 @@ describe("the Visits migration", () => {
         DROP TABLE visits;
         ALTER TABLE tickets DROP COLUMN budget_routes;
       `);
-      db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(String(SCHEMA_VERSION - 5));
+      db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(String(SCHEMA_VERSION - 6));
     });
   }
 

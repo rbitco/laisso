@@ -9,6 +9,7 @@ const CRIT: [number, number, number] = [0xef, 0x5b, 0x4c];
 const GOOD: [number, number, number] = [0x6f, 0xc9, 0x85];
 const RUN: [number, number, number] = [0x7a, 0xa6, 0xe8];
 const WAIT: [number, number, number] = [0xb0, 0x9a, 0xe6];
+const GATED: [number, number, number] = [0x8f, 0x8b, 0x83];
 
 /** The states that ask something of the human, as the dashboard's nav counts them. */
 export const NEEDS_YOU: DisplayState[] = ["flagged", "needs_you"];
@@ -21,6 +22,7 @@ const COUNTED: Array<{ state: DisplayState; words: string; rgb?: [number, number
   { state: "ready", words: "ready to start" },
   { state: "running", words: "running", rgb: RUN },
   { state: "queued", words: "queued" },
+  { state: "gated", words: "gated", rgb: GATED },
   { state: "watching", words: "watching", rgb: WAIT },
   { state: "quiet", words: "quiet", rgb: GOOD },
 ];
@@ -69,6 +71,17 @@ export function renderBoard(input: BoardInput): string[] {
       lines.push(fit(`  ${state}${t.label}  ${dim(t.title)}`, width));
     }
     if (shown.length < needs.length) lines.push("  " + dim(`and ${needs.length - shown.length} more on the dashboard`));
+  }
+
+  // Gated Tickets need no one, but say what they wait on, so a stuck chain is seen from the terminal (LASSO-263).
+  const gated = (tickets ?? []).filter((t) => t.display.state === "gated");
+  const left = input.height - lines.length - footer - 2;
+  if (gated.length && left > 0) {
+    lines.push("");
+    lines.push("  " + paint(colour, "Gated", { bold: true }));
+    const shown = gated.length > left ? gated.slice(0, left - 1) : gated;
+    for (const t of shown) lines.push(fit(`  ${paint(colour, "◇ ", { rgb: GATED })}${t.label.padEnd(8)}  ${dim(t.display.why)}`, width));
+    if (shown.length < gated.length) lines.push("  " + dim(`and ${gated.length - shown.length} more on the dashboard`));
   }
 
   // The body fills the screen above the footer, cut when the terminal is too short, so the footer stays at the bottom.
