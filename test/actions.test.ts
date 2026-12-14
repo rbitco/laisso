@@ -5,6 +5,9 @@ import { parse, stringify } from "yaml";
 import { startLaissoWithRepos, waitFor, type Laisso, type LaissoConfig } from "./harness.ts";
 import type { TicketDetail, IntakeResult } from "../src/api/views.ts";
 import type { TickChange } from "../src/server/tick.ts";
+import { actionEnv } from "../src/session/command.ts";
+import type { Config } from "../src/server/config.ts";
+import type { TicketRow } from "../src/store/tickets.ts";
 
 // Actions defined in config.yaml run as shell commands for action Stages (ADR 0010, LASSO-51).
 const running: Laisso[] = [];
@@ -67,6 +70,7 @@ describe("A config Action", () => {
       LAISSO_REFERENCE: "",
       LAISSO_REPO: "app",
       LAISSO_BRANCH: detail.branch,
+      LAISSO_BASE: "main",
       LAISSO_STAGE: "notify",
       LAISSO_SESSION: session.id,
       LAISSO_TITLE: "Tell ops",
@@ -187,5 +191,20 @@ describe("A repo's own Action", () => {
     const app = await intakeInto(laisso, "app", "deploy");
     expect(await finalMessage(laisso, app.id)).toBe("deployed to prod");
     await expect(intakeInto(laisso, "web", "deploy")).rejects.toThrow(/no Action named deploy in config\.yaml/);
+  });
+});
+
+// LAISSO_BASE (LASSO-262): the Ticket's Target Branch, else the repo's default; a param named base still wins.
+describe("actionEnv's LAISSO_BASE", () => {
+  const config = { repos: { app: { tracker: "jira", project: "APP" } } } as unknown as Config;
+  const row = (target_branch: string | null) => ({ id: "01T", reference: null, repo: "app", branch: "b", target_branch, title: "t", worktree: "/nowhere", pipeline: "p" }) as unknown as TicketRow;
+
+  it("is the Target Branch when one is set, and a base param overrides it", () => {
+    expect(actionEnv(config, row("release"), [], "s", "id", {}).LAISSO_BASE).toBe("release");
+    expect(actionEnv(config, row("release"), [], "s", "id", { base: "other" }).LAISSO_BASE).toBe("other");
+  });
+
+  it("is empty when there is no Target Branch and the worktree names no default", () => {
+    expect(actionEnv(config, row(null), [], "s", "id", {}).LAISSO_BASE).toBe("");
   });
 });

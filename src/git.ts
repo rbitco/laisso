@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -7,6 +7,22 @@ const run = promisify(execFile);
 export const GIT_TIMEOUT_MS = 120_000;
 
 export class GitError extends Error {}
+
+/**
+ * The branch a Ticket's PRs go into and its work is measured against: its
+ * Target Branch, else origin's default as the worktree's origin/HEAD names it;
+ * empty when neither is known. Read synchronously, from local refs only, so a
+ * Session can be built with nothing awaited.
+ */
+export function baseOf(ticket: { target_branch?: string | null; worktree: string }): string {
+  if (ticket.target_branch) return ticket.target_branch;
+  try {
+    const ref = execFileSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: ticket.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
+    return ref.trim().replace(/^origin\//, "");
+  } catch {
+    return "";
+  }
+}
 
 /** Thin, promise-based git over a checkout. Laisso owns worktrees; Runners never touch them (ADR 0003). */
 export class Git {

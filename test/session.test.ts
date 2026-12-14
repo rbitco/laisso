@@ -261,12 +261,15 @@ describe("a Session's linked PRs", () => {
         `- owned: ${OWNED} "Add dark mode" (head feat-dark, base main)`,
         `- referenced: ${REFERENCED} "Theme tokens" (head tokens, base develop)`,
         "",
+        "Open this Ticket's PRs against main ($LAISSO_BASE), its Target Branch.",
         linking(ticket.branch),
       ].join("\n"),
     );
     expect(call!.argv[2]).toContain("`laisso pr list --json`");
     // The prompt carries the links; no environment variable does.
     expect(Object.keys(call!.env).filter((k) => k.startsWith("LAISSO_PR"))).toEqual([]);
+    // With no Target Branch named, PRs go to the repo's default branch.
+    expect(call!.env.LAISSO_BASE).toBe("main");
   });
 
   it("gives a Ticket with no links no PR list, but still the linking line", async () => {
@@ -277,5 +280,21 @@ describe("a Session's linked PRs", () => {
     const [call] = await launched(laisso);
     expect(call!.argv[2]).not.toContain("Linked PRs:");
     expect(call!.argv[2]).toContain(linking(ticket.branch));
+  });
+});
+
+// A Ticket's Target Branch (LASSO-262): its Sessions are told where its PRs go.
+describe("a Session of a Ticket with a Target Branch", () => {
+  it("names the Target Branch in the preamble and as LAISSO_BASE", async () => {
+    const started = await startLaissoWithRepos({ app: { pipeline: "two" } }, {}, { two: PIPELINE });
+    running.push(started.laisso);
+    const { laisso, repos } = started;
+    repos.app!.git(["push", "-q", "origin", "main:release"]);
+    await laisso.api<IntakeResult>("/api/tickets", { method: "POST", body: JSON.stringify({ input: "Add dark mode", repo: "app", pipeline: "two", target: "release" }) });
+    await laisso.runner.script({ stdout: '{"type":"system","subtype":"init","session_id":"ignored"}', hang: true });
+    await checkNow(laisso);
+    const [call] = await launched(laisso);
+    expect(call!.argv[2]).toContain("Open this Ticket's PRs against release ($LAISSO_BASE), its Target Branch.");
+    expect(call!.env.LAISSO_BASE).toBe("release");
   });
 });

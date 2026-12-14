@@ -4,6 +4,7 @@ import type { ActionConfig, Config } from "../server/config.ts";
 import type { TicketRow } from "../store/tickets.ts";
 import { ownedOf, type PrLinkRow } from "../store/links.ts";
 import { withLegacyNames } from "../legacy.ts";
+import { baseOf } from "../git.ts";
 import { awakeClock, awakeTimeout, type AwakeTime } from "../awake.ts";
 
 const KILL_GRACE_MS = 5000;
@@ -81,6 +82,7 @@ export function actionEnv(config: Config, ticket: TicketRow, links: PrLinkRow[],
     LAISSO_REFERENCE: ticket.reference ?? "",
     LAISSO_REPO: ticket.repo,
     LAISSO_BRANCH: ticket.branch,
+    LAISSO_BASE: baseOf(ticket),
     LAISSO_STAGE: stage,
     LAISSO_SESSION: sessionId,
     LAISSO_TITLE: ticket.title,
