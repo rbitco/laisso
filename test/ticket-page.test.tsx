@@ -128,6 +128,7 @@ function fakeLaisso(tickets: TicketDetail[]) {
     const refused = state.refuse[rest];
     if (refused) return json(refused.body, refused.status);
     if (rest === "name") state.tickets[t.id] = { ...t, name: body.name, label: body.name ?? t.reference ?? t.shortId };
+    if (rest === "target") state.tickets[t.id] = { ...t, targetBranch: body.target };
     const stage = /^stages\/([^/]+)\/profile$/.exec(rest);
     if (stage) {
       const name = decodeURIComponent(stage[1]!);
@@ -414,6 +415,41 @@ describe("naming a Ticket", () => {
       { method: "PUT", route: "/api/tickets/A/name", body: { name: "Dark mode" } },
       { method: "PUT", route: "/api/tickets/A/name", body: { name: null } },
     ]);
+  });
+
+  it("changes the Target Branch in place until the first Stage starts, and shows a refusal (LASSO-264)", async () => {
+    const laisso = fakeLaisso([ticket("A", { targetLocked: null }), ticket("B")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    const bar = () => document.querySelector<HTMLElement>('[data-role="titlebar"]')!;
+    expect(bar().querySelector('[data-role="branches"]')!.textContent).toBe("APP-A · app · app-A → default");
+    await user.click(within(bar()).getByRole("button", { name: "Change target" }));
+    await user.type(within(bar()).getByRole("textbox", { name: "Target Branch" }), "release{Enter}");
+    await waitFor(() => expect(bar().querySelector('[data-role="branches"]')!.textContent).toBe("APP-A · app · app-A → release"));
+    expect(within(bar()).queryByRole("textbox")).toBeNull();
+
+    laisso.state.refuse.target = { status: 409, body: { error: "branch app-A has 1 commit of its own on top of release; its Target Branch is fixed" } };
+    await user.click(within(bar()).getByRole("button", { name: "Change target" }));
+    const input = within(bar()).getByRole("textbox", { name: "Target Branch" });
+    expect(input).toHaveProperty("value", "release");
+    await user.clear(input);
+    await user.click(within(bar()).getByRole("button", { name: "Save" }));
+    expect((await within(bar()).findByRole("alert")).textContent).toBe("branch app-A has 1 commit of its own on top of release; its Target Branch is fixed");
+    expect(within(bar()).getByRole("textbox", { name: "Target Branch" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(within(bar()).queryByRole("textbox")).toBeNull();
+    expect(laisso.sent).toEqual([
+      { method: "PUT", route: "/api/tickets/A/target", body: { target: "release" } },
+      { method: "PUT", route: "/api/tickets/A/target", body: { target: null } },
+    ]);
+  });
+
+  it("offers no Change target once the Target Branch is fixed", async () => {
+    fakeLaisso([ticket("A"), ticket("B")]);
+    await showPage("A");
+    const bar = document.querySelector<HTMLElement>('[data-role="titlebar"]')!;
+    expect(within(bar).queryByRole("button", { name: "Change target" })).toBeNull();
+    expect(bar.querySelector('[data-role="branches"]')!.textContent).toBe("APP-A · app · app-A");
   });
 });
 
