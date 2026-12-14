@@ -341,6 +341,45 @@ describe("a stage threshold", () => {
     expect((await detailOf(laisso, b.id)).display.state).toBe("running");
   });
 
+  it("stamps the Prerequisite met when the other Ticket reached the Stage, unseen by the Gate, before an upgrade that removes it", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Gated", "work", [`${short(a.id)}@stage:review`]);
+    const without = STAGED.replace("  - name: review\n    human: true\n    prompt: Review.\n    routes:\n      back: { to: plan }\n", "");
+    // Flag the waiting Ticket, so the Gate passes over it, then bring review back.
+    await edit(laisso, without);
+    await upgrade(laisso, a.id);
+    await edit(laisso, STAGED);
+    await upgrade(laisso, a.id);
+    // The other Ticket reaches review; no Tick stamps the Flagged Ticket's Prerequisite.
+    await pull(laisso, a.id, "done");
+    expect(await stageOf(laisso, a.id)).toBe("review");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).prerequisites[0]!.metAt).toBeNull();
+    await pull(laisso, a.id, "done");
+    expect(await stageOf(laisso, a.id)).toBe("ship");
+    // The upgrade that removes review counts the Visit by the old Version: met, not stranded.
+    await edit(laisso, without);
+    await upgrade(laisso, a.id);
+    expect((await detailOf(laisso, b.id)).prerequisites[0]!.metAt).toBeTruthy();
+  });
+
+  it("does not Flag again on a later upgrade to another Version that also lacks the Stage", async () => {
+    const { laisso } = await laissoWith();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Gated", "work", [`${short(a.id)}@stage:review`]);
+    const without = STAGED.replace("  - name: review\n    human: true\n    prompt: Review.\n    routes:\n      back: { to: plan }\n", "");
+    await edit(laisso, without);
+    await upgrade(laisso, a.id);
+    expect((await detailOf(laisso, b.id)).flag).toMatchObject({ reason: "prerequisite.stage_missing" });
+    expect((await pull(laisso, b.id, "retry")).flag).toBeNull();
+    await edit(laisso, without.replace("prompt: Plan.", "prompt: Plan carefully."));
+    await upgrade(laisso, a.id);
+    const still = await detailOf(laisso, b.id);
+    expect(still.flag).toBeNull();
+    expect(still.display.state).toBe("gated");
+  });
+
   it("Flags nothing on an upgrade that keeps the Stage", async () => {
     const { laisso } = await laissoWith();
     const a = await admit(laisso, "Prereq", "staged");

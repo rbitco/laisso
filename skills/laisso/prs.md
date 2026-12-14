@@ -109,7 +109,10 @@ before the Prerequisite is met, the waiting Ticket is Flagged
 `prerequisite.stage_missing` (see [flags.md](flags.md)). The Gate passes over
 it while Flagged. Retry (shown as Clear Flag) clears the Flag and leaves it
 Gated: it then opens when the other Ticket is done, or is upgraded to a
-Version that has the Stage again and reaches it. Otherwise Abandon it.
+Version that has the Stage again and reaches it. Otherwise Abandon it. A
+later upgrade to another Version that also lacks the Stage does not Flag it
+again. If the other Ticket had already reached the Stage before the upgrade,
+the Prerequisite is stamped met instead.
 
 To build on another Ticket's unmerged work instead, start from its branch
 with `--target` (above) rather than waiting.

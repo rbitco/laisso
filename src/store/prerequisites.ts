@@ -7,8 +7,6 @@ import type { TicketRow } from "./tickets.ts";
  */
 export type Threshold = "merged" | "done" | "stage";
 
-export const THRESHOLDS: readonly Threshold[] = ["merged", "done", "stage"];
-
 /** One Prerequisite of a Ticket (CONTEXT.md: Prerequisite). Once `met_at` is set it is never cleared. */
 export interface PrerequisiteRow {
   ticket: string;

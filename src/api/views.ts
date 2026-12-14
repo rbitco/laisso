@@ -597,7 +597,8 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   const finished = held || walkOn ? stage : index > 0 ? pipeline!.stages[index - 1]! : null;
   const draft = ticket.holding_since && finished?.kind === "runner" && !finished.human && resumableHeadless(rows, finished.name) ? finished.name : null;
   // Flagged while Gated (LASSO-265): the only ways out are clearing the Flag, which leaves the Ticket Gated, and Abandon.
-  const triggers = gated ? (ticket.flagged_at ? [{ action: "retry" as const, label: "Clear Flag" }, ...ticketTriggers(ticket, null, rows, resume)] : ticketTriggers(ticket, null, rows, resume)) : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
+  const gatedTriggers = () => [...(ticket.flagged_at ? [{ action: "retry" as const, label: "Clear Flag" }] : []), ...ticketTriggers(ticket, null, rows, resume)];
+  const triggers = gated ? gatedTriggers() : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
   return {
     id: ticket.id,
     shortId: shortId(ticket.id),
