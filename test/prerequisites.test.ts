@@ -110,7 +110,7 @@ describe("the Prerequisites store", () => {
     expect(prerequisites.gatedTickets()).toEqual([]);
   });
 
-  it("finds the active Tickets still waiting on a Prerequisite, and drops one row", async () => {
+  it("finds the active Tickets still waiting on a Prerequisite, and removes one row", async () => {
     const { tickets, prerequisites, changed } = await open();
     for (const id of ["A", "D"]) tickets.insert(ticket(id));
     tickets.insert(ticket("B"), "2026-12-14T10:00:00Z", [

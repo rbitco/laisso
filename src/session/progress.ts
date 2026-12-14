@@ -546,9 +546,9 @@ export class Progress {
     const after = met.length ? this.deps.tickets.get(ticket.id)! : ticket;
     if (after.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is already ${after.state}`);
     const now = new Date().toISOString();
-    const abandoned = this.deps.tickets.update(ticket.id, { state: "abandoned", ended_at: now, holding_since: null, runnable_since: null, ...unflagPatch(ticket, now) });
+    const abandoned = this.deps.tickets.update(ticket.id, { state: "abandoned", ended_at: now, holding_since: null, runnable_since: null, ...unflagPatch(after, now) });
     this.endHumanSessions(abandoned, "abandon");
-    this.deps.log.info("ticket.abandoned", { ticket: ticket.id, stage: ticket.stage, flagged: ticket.flagged_at !== null });
+    this.deps.log.info("ticket.abandoned", { ticket: ticket.id, stage: after.stage, flagged: after.flagged_at !== null });
     this.deps.mirror.pushSoon(abandoned.id);
     for (const row of waiting) if (!met.includes(row)) await this.flagWaiter(row.ticket, abandoned);
     return abandoned;
