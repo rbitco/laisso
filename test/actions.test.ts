@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
-import { startLaissoWithRepos, waitFor, type Laisso, type LaissoConfig } from "./harness.ts";
+import { makeRepo, startLaissoWithRepos, waitFor, type Laisso, type LaissoConfig } from "./harness.ts";
 import type { TicketDetail, IntakeResult } from "../src/api/views.ts";
 import type { TickChange } from "../src/server/tick.ts";
 import { actionEnv } from "../src/session/command.ts";
@@ -197,14 +198,25 @@ describe("A repo's own Action", () => {
 // LAISSO_BASE (LASSO-262): the Ticket's Target Branch, else the repo's default; a param named base still wins.
 describe("actionEnv's LAISSO_BASE", () => {
   const config = { repos: { app: { tracker: "jira", project: "APP" } } } as unknown as Config;
-  const row = (target_branch: string | null) => ({ id: "01T", reference: null, repo: "app", branch: "b", target_branch, title: "t", worktree: "/nowhere", pipeline: "p" }) as unknown as TicketRow;
+  const row = (target_branch: string | null, worktree = "/nowhere") => ({ id: "01T", reference: null, repo: "app", branch: "b", target_branch, title: "t", worktree, pipeline: "p" }) as unknown as TicketRow;
 
-  it("is the Target Branch when one is set, and a base param overrides it", () => {
-    expect(actionEnv(config, row("release"), [], "s", "id", {}).LAISSO_BASE).toBe("release");
-    expect(actionEnv(config, row("release"), [], "s", "id", { base: "other" }).LAISSO_BASE).toBe("other");
+  it("is the Target Branch when one is set, and a base param overrides it", async () => {
+    expect((await actionEnv(config, row("release"), [], "s", "id", {})).LAISSO_BASE).toBe("release");
+    expect((await actionEnv(config, row("release"), [], "s", "id", { base: "other" })).LAISSO_BASE).toBe("other");
   });
 
-  it("is empty when there is no Target Branch and the worktree names no default", () => {
-    expect(actionEnv(config, row(null), [], "s", "id", {}).LAISSO_BASE).toBe("");
+  it("is origin's default with no Target Branch, asking origin when the clone has no origin/HEAD", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "laisso-base-"));
+    try {
+      const repo = await makeRepo(root);
+      repo.git(["remote", "set-head", "origin", "--delete"]);
+      expect((await actionEnv(config, row(null, repo.path), [], "s", "id", {})).LAISSO_BASE).toBe("main");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is empty only when origin cannot be reached either", async () => {
+    expect((await actionEnv(config, row(null), [], "s", "id", {})).LAISSO_BASE).toBe("");
   });
 });

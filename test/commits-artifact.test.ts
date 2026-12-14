@@ -54,8 +54,8 @@ describe("commits-on-branch", () => {
     expect(await commits(worktree, "stack")).toEqual({ present: false, detail: "no commits on the branch beyond stack" });
   });
 
-  it("says so when the Target Branch is gone", async () => {
+  it("is broken, not missing, when the Target Branch is gone", async () => {
     const { worktree } = await setup();
-    expect(await commits(worktree, "gone")).toEqual({ present: false, detail: "Target Branch gone exists neither locally nor on origin" });
+    expect(await commits(worktree, "gone")).toEqual({ present: false, detail: "Target Branch gone exists neither locally nor on origin", broken: true });
   });
 });

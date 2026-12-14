@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -10,19 +10,25 @@ export class GitError extends Error {}
 
 /**
  * The branch a Ticket's PRs go into and its work is measured against: its
- * Target Branch, else origin's default as the worktree's origin/HEAD names it;
- * empty when neither is known. Read synchronously, from local refs only, so a
- * Session can be built with nothing awaited.
+ * Target Branch, else origin's default as `Git.defaultBranch` finds it (origin/HEAD,
+ * else asking the remote). Empty only when origin cannot be reached either.
  */
-export function baseOf(ticket: { target_branch?: string | null; worktree: string }): string {
+export async function baseOf(ticket: { target_branch?: string | null; worktree: string }): Promise<string> {
   if (ticket.target_branch) return ticket.target_branch;
   try {
-    const ref = execFileSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: ticket.worktree, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 });
-    return ref.trim().replace(/^origin\//, "");
+    return await new Git(ticket.worktree, BASE_TIMEOUT_MS).defaultBranch();
   } catch {
     return "";
   }
 }
+
+/** Why a named Target Branch cannot be used: Intake, the worktree and the commits-on-branch check all say it the same way. */
+export function missingTarget(target: string): string {
+  return `Target Branch ${target} exists neither locally nor on origin`;
+}
+
+/** Short, so a Session never waits long on an unreachable origin to learn its default branch. */
+const BASE_TIMEOUT_MS = 15_000;
 
 /** Thin, promise-based git over a checkout. Laisso owns worktrees; Runners never touch them (ADR 0003). */
 export class Git {
@@ -120,7 +126,7 @@ export class Git {
     }
     if (target) {
       const ref = await this.resolveBranch(target);
-      if (!ref) throw new GitError(`Target Branch ${target} exists neither locally nor on origin`);
+      if (!ref) throw new GitError(missingTarget(target));
       await this.exec(["worktree", "add", "--quiet", "--no-track", "-b", branch, dir, ref]);
       return { existed: false };
     }

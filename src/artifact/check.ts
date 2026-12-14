@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { Git } from "../git.ts";
+import { Git, missingTarget } from "../git.ts";
 import { actionArtifact, fileArtifact } from "../pipeline/load.ts";
 
 export interface ArtifactVerdict {
@@ -71,7 +71,8 @@ export async function checkArtifact(
       const git = new Git(worktree);
       // A Target Branch is read where Intake started from: origin's copy, else the local branch.
       const base = target ? await git.resolveBranch(target) : `origin/${await git.defaultBranch()}`;
-      if (!base) return { present: false, detail: `Target Branch ${target} exists neither locally nor on origin` };
+      // The check cannot run, rather than finding no work: Flagged artifact.error, not artifact.missing.
+      if (!base) return { present: false, detail: missingTarget(target!), broken: true };
       const count = Number(await git.exec(["rev-list", "--count", `${base}..HEAD`]));
       return count > 0 ? { present: true, detail: null } : { present: false, detail: `no commits on the branch beyond ${base}` };
     } catch (error) {

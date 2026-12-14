@@ -6,7 +6,7 @@ import type { LaissoHome } from "../server/home.ts";
 import { parseName, shortId, type Tickets, type TicketRow, type NewTicket } from "../store/tickets.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import { checkActions, listPipelines, loadPipeline, PipelineError, type Pipeline } from "../pipeline/load.ts";
-import { Git } from "../git.ts";
+import { Git, missingTarget } from "../git.ts";
 import { ulid } from "../ulid.ts";
 import { slugify } from "./slug.ts";
 import { detect, type Detection } from "./detect.ts";
@@ -266,7 +266,7 @@ export async function checkTarget(git: Git, target: string, ownBranch: string | 
   }
   if (ownBranch !== null && name === ownBranch) throw new IntakeError(`Target Branch ${name} is the Ticket's own branch; name the branch its work should go into`);
   await git.fetch();
-  if (!(await git.resolveBranch(name))) throw new IntakeError(`Target Branch ${name} exists neither locally nor on origin in repo ${repoName}`);
+  if (!(await git.resolveBranch(name))) throw new IntakeError(`${missingTarget(name)} in repo ${repoName}`);
   return name === (await git.defaultBranch()) ? null : name;
 }
 

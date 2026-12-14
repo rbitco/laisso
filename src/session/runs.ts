@@ -13,6 +13,7 @@ import { sessionProfile, type Sessions, type SessionRow, type SessionEnd, type E
 import type { Pipeline, RunnerStage } from "../pipeline/load.ts";
 import type { Progress } from "./progress.ts";
 import { adapterFor } from "../runner/adapters.ts";
+import { baseOf } from "../git.ts";
 import { requestFor, type RunRequest, type Outcome } from "../runner/adapter.ts";
 import { LatestMessageTracker } from "./latest-message.ts";
 import { checkArtifact } from "../artifact/check.ts";
@@ -123,7 +124,7 @@ export class Runs {
    * Nothing is awaited before the Session exists, so a caller that has just
    * unflagged the Ticket leaves no gap in which the tick could start it too.
    */
-  async launch(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, startedBy: "auto" | "human", resumeFrom: SessionRow | null = null): Promise<string> {
+  async launch(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, startedBy: "auto" | "human", resumeFrom: SessionRow | null = null, base: string | null = null): Promise<string> {
     // A repeating Stage runs only as a Round; with none due and none to re-run it waits for the PR.
     const plan = stage.repeat ? this.deps.review.plan(ticket, stage) : null;
     if (stage.repeat && !plan) return `${stage.name}: nothing to address; the PR is polled each tick`;
@@ -140,7 +141,7 @@ export class Runs {
       return `Flagged: ${profile.problem}`;
     }
     try {
-      this.start(ticket, pipeline, stage, profile, startedBy, resumeFrom, plan);
+      this.start(ticket, pipeline, stage, profile, startedBy, resumeFrom, plan, base ?? (await baseOf(ticket)));
       return plan ? `started ${stage.name} Round ${plan.round}` : `started ${stage.name}`;
     } catch (error) {
       // The Runner never started, so there is no Session to blame: runner.unavailable, not outcome.*.
@@ -155,7 +156,7 @@ export class Runs {
    * earlier Session where the Runner allows (the Resume exit). Synchronous on
    * purpose: the row and the process both exist when it returns.
    */
-  start(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, profile: ResolvedProfile, startedBy: "auto" | "human", resumeFrom: SessionRow | null = null, plan: RoundPlan | null = null): SessionRow {
+  start(ticket: TicketRow, pipeline: Pipeline, stage: RunnerStage, profile: ResolvedProfile, startedBy: "auto" | "human", resumeFrom: SessionRow | null, plan: RoundPlan | null, base: string): SessionRow {
     const { home, sessions, log, budgets, review } = this.deps;
     const running = sessions.running(ticket.id).find((r) => r.mode === "headless");
     if (running) throw new RunError(`${running.stage} is already running on Ticket ${ticket.reference ?? ticket.id}`);
@@ -180,7 +181,7 @@ export class Runs {
     const resumed = resumeFrom ? (resumeFrom.runner_session_id ?? resumeFrom.id) : null;
     const resume = resumed ? { resume: true, runnerSessionId: resumed } : {};
     const feedback = plan ? { feedback: { round: plan.round, prs: plan.prs, marker: plan.marker } } : {};
-    const request: RunRequest = { ...requestFor(ticket, stage, profile.profile, this.deps.links.links(ticket.id), this.deps.visits.current(ticket.id), budgets.routes(ticket, stage)), mode: "headless", sessionId, ...resume, limits: { wallTimeMs, remainingSpendUsd }, ...feedback };
+    const request: RunRequest = { ...requestFor({ ...ticket, base }, stage, profile.profile, this.deps.links.links(ticket.id), this.deps.visits.current(ticket.id), budgets.routes(ticket, stage)), mode: "headless", sessionId, ...resume, limits: { wallTimeMs, remainingSpendUsd }, ...feedback };
     const command = adapter.command(request);
 
     // The stdout file is opened before the row exists, so a row never outlives a process that was never spawned.
@@ -376,7 +377,7 @@ export class Runs {
     if (this.closing) verdict = null;
     const row = this.deps.sessions.end(sessionId, end);
     this.deps.log.info("session.ended", { session: sessionId, ticket: row.ticket, stage: row.stage, outcome: row.outcome, reason: row.ended_reason, cost: row.cost_usd });
-    if (verdict) await this.apply(row, verdict);
+    if (verdict) await this.apply(row, verdict, live.request.context.base);
     live.resolve(row);
     if (verdict) this.deps.ended?.();
   }
@@ -399,7 +400,8 @@ export class Runs {
     }
   }
 
-  private async apply(row: SessionRow, verdict: Verdict): Promise<void> {
+  /** `base` is the ended Session's, so a retry starts with no await between that row ending and its own row. */
+  private async apply(row: SessionRow, verdict: Verdict, base: string): Promise<void> {
     const { tickets, progress, budgets, log } = this.deps;
     const ticket = tickets.get(row.ticket);
     if (!ticket || ticket.state !== "active") return;
@@ -415,7 +417,7 @@ export class Runs {
         // when the cap has been lowered meanwhile the Ticket joins the line instead.
         if (this.deps.queue.freeSlots() > 0) {
           log.info("session.retry", { ticket: ticket.id, stage: next.stage.name, after: row.id, outcome: row.outcome });
-          await this.launch(ticket, next.pipeline, next.stage, "auto");
+          await this.launch(ticket, next.pipeline, next.stage, "auto", null, base);
         } else {
           log.info("session.retry_queued", { ticket: ticket.id, stage: next.stage.name, after: row.id, outcome: row.outcome });
           tickets.setRunnableSince(ticket.id, new Date().toISOString());

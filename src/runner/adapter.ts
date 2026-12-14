@@ -5,7 +5,6 @@ import type { PrLinkRow } from "../store/links.ts";
 import type { VisitRow } from "../store/visits.ts";
 import type { Routes } from "../pipeline/load.ts";
 import { withLegacyNames } from "../legacy.ts";
-import { baseOf } from "../git.ts";
 
 export type OutcomeStatus = "succeeded" | "failed" | "exhausted" | "interrupted";
 
@@ -132,7 +131,7 @@ export function requestFor(
     stage: stage.name,
     prompt: visit?.stage === stage.name ? visitPrompt(stage.prompt, visit) : stage.prompt,
     skills: stage.skills,
-    context: { id: ticket.id, reference: ticket.reference, repo: ticket.repo, branch: ticket.branch, base: baseOf(ticket), title: ticket.title, body: ticket.origin === "prompt" ? ticket.prompt : ticket.body, prs },
+    context: { id: ticket.id, reference: ticket.reference, repo: ticket.repo, branch: ticket.branch, base: ticket.base, title: ticket.title, body: ticket.origin === "prompt" ? ticket.prompt : ticket.body, prs },
     cwd: ticket.worktree,
     profile,
   };
@@ -143,7 +142,8 @@ interface TicketLike {
   reference: string | null;
   repo: string;
   branch: string;
-  target_branch?: string | null;
+  /** The branch its PRs go into: `baseOf` the Ticket, resolved by the caller. */
+  base: string;
   title: string;
   origin: string;
   prompt: string | null;

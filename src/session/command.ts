@@ -75,14 +75,14 @@ export function runCommand(
 }
 
 /** What an Action's command is told (ADR 0010): the Ticket's details, as a Runner Session gets them and more, and one LAISSO_<PARAM> per param. LAISSO_PR is the Owned PR Review works. */
-export function actionEnv(config: Config, ticket: TicketRow, links: PrLinkRow[], stage: string, sessionId: string, params: Record<string, string>): Record<string, string> {
+export async function actionEnv(config: Config, ticket: TicketRow, links: PrLinkRow[], stage: string, sessionId: string, params: Record<string, string>): Promise<Record<string, string>> {
   const repo = config.repos[ticket.repo];
   return withLegacyNames({
     LAISSO_TICKET: ticket.id,
     LAISSO_REFERENCE: ticket.reference ?? "",
     LAISSO_REPO: ticket.repo,
     LAISSO_BRANCH: ticket.branch,
-    LAISSO_BASE: baseOf(ticket),
+    LAISSO_BASE: await baseOf(ticket),
     LAISSO_STAGE: stage,
     LAISSO_SESSION: sessionId,
     LAISSO_TITLE: ticket.title,
