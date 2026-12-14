@@ -48,6 +48,19 @@ head and base branch) as they were when the Session started; `laisso pr list
 - **Never** link a PR another Ticket owns as Owned, and never unlink a PR a
   human linked unless asked.
 
+## Where a Ticket's PRs go
+
+Each Ticket has a **Target Branch**: the branch its work starts from and its
+Owned PRs ask to merge into. It is the repo's default branch unless a human
+names another at Intake, with `laisso add ... --target <branch>` or the
+dashboard's Target Branch field, such as an epic branch or another Ticket's
+branch. The branch must exist on origin or locally; origin's copy wins when
+both do.
+
+Every Session's preamble names it and `$LAISSO_BASE` holds it, so open each
+PR against it: `gh pr create --base "$LAISSO_BASE"`. Laisso does nothing
+further to keep stacked Tickets in step.
+
 ## Reviewing someone else's PR
 
 `laisso add "<what to look for>" --pr owner/repo#N --pipeline pr-review`

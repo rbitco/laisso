@@ -14,6 +14,8 @@ export interface TicketContext {
   reference: string | null;
   repo: string;
   branch: string;
+  /** The branch the Ticket's PRs go into: its Target Branch, else the repo's default; empty when neither is known. */
+  base: string;
   title: string;
   body: string | null;
   /** The Ticket's linked PRs as Laisso last saw them, in link order; prompt only, never an env variable. */
@@ -129,7 +131,7 @@ export function requestFor(
     stage: stage.name,
     prompt: visit?.stage === stage.name ? visitPrompt(stage.prompt, visit) : stage.prompt,
     skills: stage.skills,
-    context: { id: ticket.id, reference: ticket.reference, repo: ticket.repo, branch: ticket.branch, title: ticket.title, body: ticket.origin === "prompt" ? ticket.prompt : ticket.body, prs },
+    context: { id: ticket.id, reference: ticket.reference, repo: ticket.repo, branch: ticket.branch, base: ticket.base, title: ticket.title, body: ticket.origin === "prompt" ? ticket.prompt : ticket.body, prs },
     cwd: ticket.worktree,
     profile,
   };
@@ -140,6 +142,8 @@ interface TicketLike {
   reference: string | null;
   repo: string;
   branch: string;
+  /** The branch its PRs go into: `baseOf` the Ticket, resolved by the caller. */
+  base: string;
   title: string;
   origin: string;
   prompt: string | null;
@@ -210,6 +214,7 @@ function renderPrs(context: TicketContext): string[] {
   });
   return [
     ...(list.length ? ["Linked PRs:", ...list, ""] : []),
+    context.base ? `Open this Ticket's PRs against ${context.base} ($LAISSO_BASE), its Target Branch.` : "Open this Ticket's PRs against the repo's default branch.",
     `If you open a PR on a branch other than ${context.branch}, run \`laisso pr link <url>\` so Laisso tracks it as this Ticket's; for a PR you only read, add --referenced. \`laisso pr list --json\` shows the Ticket's PRs as they are now.`,
   ];
 }
@@ -237,6 +242,7 @@ export function ticketEnv(request: RunRequest): Record<string, string> {
     LAISSO_REFERENCE: context.reference ?? "",
     LAISSO_REPO: context.repo,
     LAISSO_BRANCH: context.branch,
+    LAISSO_BASE: context.base,
     LAISSO_STAGE: request.stage,
     LAISSO_SESSION: request.sessionId,
     ...(request.feedback ? { LAISSO_ROUND: String(request.feedback.round), LAISSO_MARKER: request.feedback.marker } : {}),

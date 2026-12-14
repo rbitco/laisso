@@ -31,7 +31,8 @@ stages:
     artifact: pr-exists
     prompt: |
       Update the repo's docs for this change. Push the branch and open a PR
-      whose body ends with "Closes #<issue number>".
+      against the Target Branch ($LAISSO_BASE) whose body ends with
+      "Closes #<issue number>".
 
   - name: code-review
     profile: codex-review

@@ -43,6 +43,7 @@ describe("the Intake picker", () => {
       pipeline: { suggestion: "default", choices: ["bug-fix", "default"], byRepo: { app: "default" } },
       title: null,
       branch: null,
+      target: null,
       notes: [],
     };
     render(<ConfirmIntake detected={{ input: "Fix it", detection }} onCancel={() => {}} onAdded={() => {}} />);

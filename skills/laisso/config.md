@@ -105,6 +105,9 @@ The command's environment is Laisso's own plus:
 
 - `LAISSO_TICKET`, `LAISSO_REFERENCE` (empty for a prompt Ticket with no issue
   yet), `LAISSO_REPO`, `LAISSO_BRANCH`, `LAISSO_STAGE`, `LAISSO_SESSION`
+- `LAISSO_BASE`: the Ticket's Target Branch, the branch its PRs go into; the
+  repo's default branch unless one was named at Intake. A param named `base`
+  overrides it.
 - `LAISSO_TITLE`, `LAISSO_TRACKER`, `LAISSO_PROJECT`, `LAISSO_PR` (empty before
   a PR), `LAISSO_WORKTREE`, `LAISSO_PIPELINE`
 - one `LAISSO_<PARAM>` per param, upper-cased: `params: [status]` gives

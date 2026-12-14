@@ -8,6 +8,29 @@ export const GIT_TIMEOUT_MS = 120_000;
 
 export class GitError extends Error {}
 
+/** Short, so a Session never waits long on an unreachable origin to learn its default branch. */
+const BASE_TIMEOUT_MS = 15_000;
+
+/**
+ * The branch a Ticket's PRs go into and its work is measured against: its
+ * Target Branch, else origin's default as `Git.defaultBranch` finds it (origin/HEAD,
+ * else asking the remote). Empty when that lookup fails for any reason: origin
+ * unreachable, or reporting no default branch.
+ */
+export async function baseOf(ticket: { target_branch?: string | null; worktree: string }): Promise<string> {
+  if (ticket.target_branch) return ticket.target_branch;
+  try {
+    return await new Git(ticket.worktree, BASE_TIMEOUT_MS).defaultBranch();
+  } catch {
+    return "";
+  }
+}
+
+/** Why a named Target Branch cannot be used: Intake, the worktree and the commits-on-branch check all say it the same way. */
+export function missingTarget(target: string): string {
+  return `Target Branch ${target} exists neither locally nor on origin`;
+}
+
 /** Thin, promise-based git over a checkout. Laisso owns worktrees; Runners never touch them (ADR 0003). */
 export class Git {
   cwd: string;
@@ -70,13 +93,25 @@ export class Git {
   }
 
   /**
+   * The ref a branch name is read at: origin's copy when origin has it, else
+   * the local branch, else null. The caller fetches first.
+   */
+  async resolveBranch(name: string): Promise<string | null> {
+    if (await this.refExists(`refs/remotes/origin/${name}`)) return `origin/${name}`;
+    if (await this.refExists(`refs/heads/${name}`)) return name;
+    return null;
+  }
+
+  /**
    * Make a worktree for `branch` at `dir`: an existing local or remote branch
    * is checked out; otherwise the branch is created from the head of origin's
-   * PR `fromPr` when given, else from origin's default. A branch started at a
-   * PR tracks nothing, so a push names Laisso's branch on origin and nothing else.
-   * Returns whether the branch already existed.
+   * PR `fromPr` when given, else from the Target Branch `target` when given
+   * (see resolveBranch), else from origin's default. A branch started at a PR
+   * or a Target Branch tracks nothing, so a push names Laisso's branch on
+   * origin and nothing else. Returns whether the branch already existed.
    */
-  async addWorktree(dir: string, branch: string, fromPr?: number): Promise<{ existed: boolean }> {
+  async addWorktree(dir: string, branch: string, from: { fromPr?: number; target?: string | null } = {}): Promise<{ existed: boolean }> {
+    const { fromPr, target } = from;
     await this.fetch();
     if (await this.refExists(`refs/heads/${branch}`)) {
       await this.exec(["worktree", "add", "--quiet", dir, branch]);
@@ -88,6 +123,12 @@ export class Git {
     }
     if (fromPr !== undefined) {
       await this.exec(["worktree", "add", "--quiet", "--no-track", "-b", branch, dir, await this.prHead(fromPr)]);
+      return { existed: false };
+    }
+    if (target) {
+      const ref = await this.resolveBranch(target);
+      if (!ref) throw new GitError(missingTarget(target));
+      await this.exec(["worktree", "add", "--quiet", "--no-track", "-b", branch, dir, ref]);
       return { existed: false };
     }
     const base = await this.defaultBranch();

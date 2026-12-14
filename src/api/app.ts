@@ -170,9 +170,9 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.post("/api/intake/detect", async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { input?: string; repo?: string; prs?: unknown };
+    const body = (await c.req.json().catch(() => ({}))) as { input?: string; repo?: string; prs?: unknown; target?: unknown };
     if (!body.input?.trim()) return c.json({ error: "nothing to intake: paste a reference or type a prompt" }, 400);
-    return c.json(await intake.detect(body.input, body.repo, prList(body.prs)));
+    return c.json(await intake.detect(body.input, body.repo, prList(body.prs), targetOf(body.target)));
   });
 
   app.get("/api/tickets", (c) => {
@@ -185,7 +185,7 @@ export function createApp(deps: AppDeps): Hono {
 
   app.post("/api/tickets", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as Partial<IntakeRequest>;
-    const { ticket, branchExisted } = await intake.admit({ input: body.input ?? "", repo: body.repo, pipeline: body.pipeline, name: body.name, prs: prList(body.prs) });
+    const { ticket, branchExisted } = await intake.admit({ input: body.input ?? "", repo: body.repo, pipeline: body.pipeline, name: body.name, prs: prList(body.prs), target: targetOf(body.target) });
     await deps.progress.admitted(ticket);
     const result: IntakeResult = { ...ticketView(deps.tickets.get(ticket.id)!, viewContext()), branchExisted };
     return c.json(result, 201);
@@ -541,4 +541,9 @@ export function createApp(deps: AppDeps): Hono {
 /** The PRs an intake request gives to link as Referenced: strings only, a missing or malformed field meaning none. */
 function prList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && v.trim() !== "") : [];
+}
+
+/** A Target Branch from a request body: text, or null when none was named. */
+function targetOf(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value.trim() : null;
 }

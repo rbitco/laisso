@@ -254,7 +254,7 @@ function Viewing({ ticket: t, shown, back }: { ticket: TicketDetail; shown: Show
 }
 
 /**
- * The name and reference, repo, branch and PR count over the title and why; the pill, then the levers unless the Flag
+ * The name and reference, repo, branch (and Target Branch, when set) and PR count over the title and why; the pill, then the levers unless the Flag
  * box has them. Rename edits the name in place.
  */
 function TitleBar({ ticket: t, refresh, children }: { ticket: TicketDetail; refresh: () => Promise<void>; children: ReactNode }) {
@@ -274,7 +274,8 @@ function TitleBar({ ticket: t, refresh, children }: { ticket: TicketDetail; refr
             )
           )}
           {t.name && !naming && " · "}
-          <span>{id + " · " + t.repo + " · " + t.branch}</span>
+          {/* A Target Branch other than the repo's default shows where the Ticket's PRs go. */}
+          <span>{id + " · " + t.repo + " · " + t.branch + (t.targetBranch ? " → " + t.targetBranch : "")}</span>
           <PrCount ticket={t} />
           {!naming && (
             <>

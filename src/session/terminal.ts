@@ -10,6 +10,7 @@ import type { Visits } from "../store/visits.ts";
 import { runnerOf, sessionProfile, type Sessions, type SessionRow } from "../store/sessions.ts";
 import { chatProfile, ticketProfile } from "./overrides.ts";
 import type { Pipeline, RunnerStage } from "../pipeline/load.ts";
+import { baseOf } from "../git.ts";
 import { requestFor, type Command, type RunRequest, type RunnerAdapter } from "../runner/adapter.ts";
 import { adapterFor } from "../runner/adapters.ts";
 import { shellQuote } from "../macos.ts";
@@ -142,7 +143,8 @@ export class Terminal {
     const adapter = adapterFor(resolved.profile.runner);
     const sessionId = randomUUID();
     const stage = { name: ticket.stage, prompt: chatPrompt(ticket.stage, alongside), skills: [] };
-    const request: RunRequest = { ...requestFor(ticket, stage, resolved.profile, this.deps.links.links(ticket.id)), mode: "terminal", sessionId, name: `Laisso: ${ticketLabel(ticket)} chat`, limits: {} };
+    const base = await baseOf(ticket);
+    const request: RunRequest = { ...requestFor({ ...ticket, base }, stage, resolved.profile, this.deps.links.links(ticket.id)), mode: "terminal", sessionId, name: `Laisso: ${ticketLabel(ticket)} chat`, limits: {} };
     const command = adapter.command(request);
     const dir = path.join(this.deps.home.ticketsDir, ticket.id, "sessions");
     mkdirSync(dir, { recursive: true });
@@ -175,7 +177,8 @@ export class Terminal {
     file: string,
     note: string | null,
   ): Promise<{ launcher: string; terminal: TerminalKind }> {
-    const request: RunRequest = { ...requestFor(ticket, stage, profile.profile, this.deps.links.links(ticket.id), this.deps.visits.current(ticket.id), this.deps.routeCounts(ticket, stage)), mode: "terminal", ...session, name: `Laisso: ${ticketLabel(ticket)} ${stage.name}`, limits: {} };
+    const base = await baseOf(ticket);
+    const request: RunRequest = { ...requestFor({ ...ticket, base }, stage, profile.profile, this.deps.links.links(ticket.id), this.deps.visits.current(ticket.id), this.deps.routeCounts(ticket, stage)), mode: "terminal", ...session, name: `Laisso: ${ticketLabel(ticket)} ${stage.name}`, limits: {} };
     const command = adapter.command(request);
     const dir = path.join(this.deps.home.ticketsDir, ticket.id, "sessions");
     mkdirSync(dir, { recursive: true });

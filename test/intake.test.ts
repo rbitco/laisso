@@ -67,6 +67,7 @@ describe("intake of a prompt Ticket", () => {
     expect(existsSync(path.join(t.worktree, "README.md"))).toBe(true);
     expect(repos.app.git(["rev-parse", "--abbrev-ref", "HEAD"], t.worktree)).toBe(t.branch);
     expect(repos.app.git(["rev-parse", "HEAD"], t.worktree)).toBe(repos.app.git(["rev-parse", "origin/main"]));
+    expect(t.targetBranch).toBeNull();
     expect(t.stage).toMatchObject({ name: "grill", human: true, index: 0, total: 9 });
     expect(t.display).toEqual({ state: "needs_you", label: "Needs you", why: "not started" });
     expect(t.url).toBe(`${laisso.url}/#${t.id}`);
@@ -267,6 +268,17 @@ describe("laisso add --pr", () => {
     expect(r.code).toBe(0);
     const ticket = JSON.parse(r.stdout) as IntakeResult;
     expect((await linksOf(laisso, ticket.id)).map((p) => [p.number, p.role, p.source])).toEqual([[12, "referenced", "human"], [7, "referenced", "human"]]);
+    expect(repos.app!.git(["rev-parse", "HEAD"], ticket.worktree)).toBe(head);
+  });
+
+  it("still starts at the PR's head with a Target Branch named, which is recorded for the PR base (LASSO-262)", async () => {
+    const { laisso, repos, head } = await reviewSetup();
+    repos.app!.git(["push", "-q", "origin", "main:release"]);
+    const r = await runCli(["add", "review", "--pr", "owner/app#7", "--target", "release", "--yes", "--json"], laisso);
+    expect(r.code).toBe(0);
+    expect(r.stderr).not.toContain("branch will start from");
+    const ticket = JSON.parse(r.stdout) as IntakeResult;
+    expect(ticket.targetBranch).toBe("release");
     expect(repos.app!.git(["rev-parse", "HEAD"], ticket.worktree)).toBe(head);
   });
 

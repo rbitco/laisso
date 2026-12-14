@@ -12,6 +12,7 @@ import type { Terminal } from "./terminal.ts";
 import type { Teardown } from "./teardown.ts";
 import { resumeRefusal, type Overrides } from "./overrides.ts";
 import { decide } from "../route/route.ts";
+import { baseOf } from "../git.ts";
 
 export interface ExitsDeps {
   tickets: Tickets;
@@ -59,6 +60,8 @@ export class Exits {
     const { pipeline, stage } = progress.flaggedStage(ticket);
     if (stage.kind === "runner") this.affordable(ticket, pipeline, stage);
     if (profile !== undefined && profile !== null) ticket = overrides.set(ticket, stage.name, profile);
+    // Resolved before the unflag, so launch has nothing to await before its Session exists.
+    const base = stage.kind === "runner" && !stage.human ? await baseOf(ticket) : "";
     return this.cleared(ticket, "retry", async (cleared) => {
       // An action Stage performs again, and a wait Stage Watches again, on the Tick this runs.
       if (stage.kind !== "runner") await tick.run("start");
@@ -66,7 +69,7 @@ export class Exits {
         progress.endHumanSessions(cleared);
         await terminal.open(cleared, pipeline, stage);
       } else {
-        await runs.launch(cleared, pipeline, stage, "human");
+        await runs.launch(cleared, pipeline, stage, "human", base);
         // A repeating Stage with no Round to re-run (route.no_open_pr, say) polls at once, so an arrival Round starts now.
         if (stage.repeat && !this.deps.sessions.running(cleared.id).some((s) => s.mode === "headless")) await tick.run("start");
       }
@@ -94,7 +97,8 @@ export class Exits {
     if (adapter?.sessionIds === "runner" && !last.runner_session_id) throw new TriggerError(`${adapter.name} left no session id to resume on ${stage.name}; Retry starts afresh`);
     this.resumable(ticket, pipeline, stage, last);
     this.affordable(ticket, pipeline, stage);
-    return this.cleared(ticket, "resume", (cleared) => runs.launch(cleared, pipeline, stage, "human", last));
+    const base = await baseOf(ticket);
+    return this.cleared(ticket, "resume", (cleared) => runs.launch(cleared, pipeline, stage, "human", base, last));
   }
 
   /**
@@ -138,10 +142,14 @@ export class Exits {
     const { pipeline, stage } = progress.currentForTrigger(ticket);
     if (stage.kind !== "runner" || stage.human || !progress.takenOver(ticket, stage.name)) throw new TriggerError(`${stage.name} is not taken over in a terminal; there is nothing to hand back`);
     const held = sessions.running(ticket.id).find((s) => s.mode === "terminal" && s.stage === stage.name)!;
+    // Resolved while the terminal still holds the Stage, so the tick cannot start it before launch does.
+    const base = stage.repeat ? "" : await baseOf(ticket);
+    // Mark done, Skip, Abandon or another Hand back may have ended the terminal during the lookup.
+    if (!sessions.running(ticket.id).some((s) => s.id === held.id)) throw new TriggerError(`${stage.name} is no longer taken over in a terminal; there is nothing to hand back`);
     sessions.end(held.id, { ended_by: "human", ended_reason: "stop", outcome: null, final_message: "handed back to Laisso", usage: null, cost_usd: null, transcript_path: held.transcript_path });
     log.info("session.handed_back", { session: held.id, ticket: ticket.id, stage: stage.name });
     if (stage.repeat) await tick.run("start");
-    else await runs.launch(ticket, pipeline, stage, "human", this.reenterable(ticket, pipeline, stage, held));
+    else await runs.launch(ticket, pipeline, stage, "human", base, this.reenterable(ticket, pipeline, stage, held));
     await progress.pushMirror(ticket.id);
     return tickets.get(ticket.id)!;
   }

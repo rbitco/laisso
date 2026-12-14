@@ -29,7 +29,7 @@ async function laissoWithTicket(config: LaissoConfig = {}) {
   const started = await startLaissoWithRepos({ app: { pipeline: "gated" } }, config, { gated: PIPELINE });
   running.push(started.laisso);
   const ticket = await started.laisso.api<IntakeResult>("/api/tickets", { method: "POST", body: JSON.stringify({ input: "Add dark mode", repo: "app", pipeline: "gated" }) });
-  return { laisso: started.laisso, ticket };
+  return { laisso: started.laisso, ticket, repos: started.repos };
 }
 
 const detailOf = (laisso: Laisso, id: string) => laisso.api<TicketDetail>(`/api/tickets/${id}`);
@@ -176,6 +176,44 @@ describe("Hand back", () => {
     // The Round carries everything still outstanding: the new comment, and the one nobody answered in the terminal.
     expect(calls[1]!.argv[2]).toContain("Round 2: 2 items.");
     expect(calls[1]!.argv[2]).toContain("> And a test, please.");
+  });
+});
+
+// LASSO-262 review: Hand back looks the base up before it ends the terminal; whatever ended it meanwhile wins.
+describe("Hand back when origin is slow to name its default branch", () => {
+  async function takenOverSlowly() {
+    const { laisso, ticket, repos } = await laissoWithTicket();
+    await laisso.runner.script({ hang: true });
+    await checkNow(laisso);
+    const headless = await runningSession(laisso, ticket.id);
+    await underWay(laisso, ticket.id, headless.id);
+    await pull(laisso, ticket.id, "takeover");
+    // No origin/HEAD, and asking origin takes a second.
+    repos.app!.git(["remote", "set-head", "origin", "--delete"]);
+    repos.app!.git(["config", "remote.origin.uploadpack", "sleep 1; git-upload-pack"]);
+    await laisso.runner.script({ hang: true });
+    return { laisso, ticket };
+  }
+  const handBack = (laisso: Laisso, id: string) => laisso.api<Response>(`/api/tickets/${id}/handback`, { method: "POST", body: "{}", raw: true });
+
+  it("starts one Session and leaves the Ticket unflagged when two Hand backs race", async () => {
+    const { laisso, ticket } = await takenOverSlowly();
+    const results = await Promise.all([handBack(laisso, ticket.id), handBack(laisso, ticket.id)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const d = await detailOf(laisso, ticket.id);
+    expect(d.flag).toBeNull();
+    expect(d.sessions.filter((s) => s.running && s.mode === "headless")).toHaveLength(1);
+    expect(await launches(laisso, 2)).toHaveLength(2);
+  });
+
+  it("starts nothing when Skip ends the terminal during the lookup", async () => {
+    const { laisso, ticket } = await takenOverSlowly();
+    const handed = handBack(laisso, ticket.id);
+    await pull(laisso, ticket.id, "skip");
+    expect((await handed).status).toBe(400);
+    const d = await detailOf(laisso, ticket.id);
+    expect(d.sessions.filter((s) => s.running)).toHaveLength(0);
+    expect(await laisso.runner.calls()).toHaveLength(1);
   });
 });
 

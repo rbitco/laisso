@@ -360,6 +360,7 @@ dialog.modal::backdrop { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(
 .confirm .issue { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .confirm .notice { margin: 0; }
 .confirm .row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.confirm .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .confirm .name-field { display: grid; gap: 6px; }
 .confirm .field-label { font-weight: 600; font-size: 13px; color: var(--ink); }
 .confirm .name-field input { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; font: inherit; }

@@ -26,6 +26,8 @@ export interface TicketRow {
   /** Set while the Ticket waits at a Stage for the Start trigger (the previous Stage said advance: false). */
   holding_since: string | null;
   branch: string;
+  /** The Target Branch: where the Ticket's branch starts and its PRs go; null is the repo's default branch. */
+  target_branch: string | null;
   worktree: string;
   mirror_pending: string | null;
   /** The Ticket layer of the Budget: Extend sets these; null defers to the Pipeline and the global default. */
@@ -76,7 +78,7 @@ export function parseName(value: unknown): { name: string | null } | { problem: 
   return { name: name || null };
 }
 
-export type NewTicket = Pick<TicketRow, "id" | "repo" | "reference" | "origin" | "prompt" | "title" | "body" | "pipeline" | "pipeline_version" | "stage" | "branch" | "worktree"> & Partial<Pick<TicketRow, "name">>;
+export type NewTicket = Pick<TicketRow, "id" | "repo" | "reference" | "origin" | "prompt" | "title" | "body" | "pipeline" | "pipeline_version" | "stage" | "branch" | "worktree"> & Partial<Pick<TicketRow, "name" | "target_branch">>;
 
 /** Current-state rows for Tickets; Sessions are the history (spec: Store). */
 export class Tickets {
@@ -99,10 +101,10 @@ export class Tickets {
     together(this.db, () => {
       this.db
         .prepare(
-          `INSERT INTO tickets (id, repo, reference, origin, prompt, title, name, body, pipeline, pipeline_version, stage, state, branch, worktree, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+          `INSERT INTO tickets (id, repo, reference, origin, prompt, title, name, body, pipeline, pipeline_version, stage, state, branch, target_branch, worktree, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
         )
-        .run(ticket.id, ticket.repo, ticket.reference, ticket.origin, ticket.prompt, ticket.title, ticket.name ?? null, ticket.body, ticket.pipeline, ticket.pipeline_version, ticket.stage, ticket.branch, ticket.worktree, now, now);
+        .run(ticket.id, ticket.repo, ticket.reference, ticket.origin, ticket.prompt, ticket.title, ticket.name ?? null, ticket.body, ticket.pipeline, ticket.pipeline_version, ticket.stage, ticket.branch, ticket.target_branch ?? null, ticket.worktree, now, now);
       this.visits.arrive(ticket.id, ticket.pipeline_version, { stage: ticket.stage, arrived_by: "intake" }, now);
     });
     this.changed(ticket.id);

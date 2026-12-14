@@ -59,7 +59,7 @@ const pr = (number: number, over: Partial<PrView> = {}): PrView => ({
 function ticket(id: string, over: Partial<TicketDetail> = {}): TicketDetail {
   const s = session({ ticket: id });
   return {
-    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, worktree: `/wt/${id}`, check: null,
+    id, shortId: id.slice(-8), title: `Ticket ${id}`, reference: `APP-${id}`, name: null, label: `APP-${id}`, origin: "tracker", body: null, repo: "app", branch: `app-${id}`, targetBranch: null, worktree: `/wt/${id}`, check: null,
     pipeline: "default", pipelineVersion: 2,
     stage: { name: "implement", kind: "runner", label: "implement", human: false, index: 1, total: 2, repeat: false, override: null },
     state: "active", flag: null, prs: [], display: { state: "quiet", label: "Quiet", why: "waiting on the next tick" }, queue: null,
@@ -222,6 +222,12 @@ describe("a Ticket's page", () => {
     expect([...side.querySelectorAll<HTMLElement>(".qitem")].map((q) => [q.dataset.id, q.classList.contains("sel")])).toEqual([["A", true], ["B", false]]);
     await userEvent.setup().click(within(side).getByText("Ticket B"));
     expect(location.hash).toBe("#B");
+  });
+
+  it("shows the Target Branch after the branch only when one is set (LASSO-262)", async () => {
+    fakeLaisso([ticket("A", { targetBranch: "release" }), ticket("B")]);
+    await showPage("A");
+    expect(document.querySelector('[data-role="titlebar"] .eyebrow')!.textContent).toBe("APP-A · app · app-A → release · Name");
   });
 
   it("shows how the Stage's check Action last came out, and nothing when it has not run", async () => {

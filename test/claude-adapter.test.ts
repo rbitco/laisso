@@ -12,7 +12,7 @@ const request: RunRequest = {
   stage: "implement",
   prompt: "Do the work described by the Ticket.",
   skills: ["implement", "tdd"],
-  context: { id: "01J8ZK3M9Q4R5S6T7V8W9X0Y1Z", reference: "APP-12", repo: "app", branch: "APP-12-add-dark-mode", title: "Add dark mode", body: "A toggle in settings.", prs: [] },
+  context: { id: "01J8ZK3M9Q4R5S6T7V8W9X0Y1Z", reference: "APP-12", repo: "app", branch: "APP-12-add-dark-mode", base: "main", title: "Add dark mode", body: "A toggle in settings.", prs: [] },
   cwd: "/tmp/laisso-fixture/worktree",
   mode: "headless",
   sessionId: "3e728ae2-8d99-42f3-a7ba-6066de05d169",
@@ -20,8 +20,9 @@ const request: RunRequest = {
   profile: { runner: "claude" },
 };
 
-/** The line every preamble carries, linked PRs or none. */
+/** The lines every preamble carries, linked PRs or none: where PRs go, then how to link one. */
 const LINKING =
+  "Open this Ticket's PRs against main ($LAISSO_BASE), its Target Branch.\n" +
   "If you open a PR on a branch other than APP-12-add-dark-mode, run `laisso pr link <url>` so Laisso tracks it as this Ticket's; for a PR you only read, add --referenced. `laisso pr list --json` shows the Ticket's PRs as they are now.";
 
 describe("claude adapter command", () => {
@@ -81,12 +82,14 @@ describe("claude adapter command", () => {
       LAISSO_REFERENCE: "APP-12",
       LAISSO_REPO: "app",
       LAISSO_BRANCH: "APP-12-add-dark-mode",
+      LAISSO_BASE: "main",
       LAISSO_STAGE: "implement",
       LAISSO_SESSION: "3e728ae2-8d99-42f3-a7ba-6066de05d169",
       LASSO_TICKET: "01J8ZK3M9Q4R5S6T7V8W9X0Y1Z",
       LASSO_REFERENCE: "APP-12",
       LASSO_REPO: "app",
       LASSO_BRANCH: "APP-12-add-dark-mode",
+      LASSO_BASE: "main",
       LASSO_STAGE: "implement",
       LASSO_SESSION: "3e728ae2-8d99-42f3-a7ba-6066de05d169",
     });

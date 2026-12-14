@@ -6,7 +6,7 @@ import type { LaissoHome } from "../server/home.ts";
 import { parseName, shortId, type Tickets, type TicketRow, type NewTicket } from "../store/tickets.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import { checkActions, listPipelines, loadPipeline, PipelineError, type Pipeline } from "../pipeline/load.ts";
-import { Git } from "../git.ts";
+import { Git, missingTarget } from "../git.ts";
 import { ulid } from "../ulid.ts";
 import { slugify } from "./slug.ts";
 import { detect, type Detection } from "./detect.ts";
@@ -26,6 +26,8 @@ export interface IntakeRequest {
   name?: string | null;
   /** PRs to link as Referenced, in any form `laisso pr link` takes; without a repo, the first one's names it. */
   prs?: string[];
+  /** The Target Branch: where a new branch starts and the Ticket's PRs go; omitted, the repo's default branch. */
+  target?: string | null;
 }
 
 export interface Admitted {
@@ -59,17 +61,33 @@ export class Intake {
    * its tracker so the title is known, and once the repo is settled the branch
    * is named and checked so the confirmation can say it already exists.
    */
-  async detect(input: string, repoName?: string, prs: string[] = []): Promise<Detection> {
+  async detect(input: string, repoName?: string, prs: string[] = [], target?: string | null): Promise<Detection> {
     const { config, home } = this.deps;
     // PRs given without a repo name it: the one whose origin is the first PR's repo.
     if (prs.length && !repoName) repoName = await this.repoOfPr(prs[0]!);
     const offered = offeredPipelines(home.pipelinesDir);
     const detection = detect(config, input, offered.names, repoName, offered.broken);
+    let startsAtPr = false;
     if (repoName && prs.length) {
       detection.repo.suggestion = repoName;
-      for (const pr of await this.lookupPrs(prs, repoName)) detection.notes.push(`referenced PR #${pr.number}: ${pr.title} (${pr.state.toLowerCase()})`);
+      const referenced = await this.lookupPrs(prs, repoName);
+      for (const pr of referenced) detection.notes.push(`referenced PR #${pr.number}: ${pr.title} (${pr.state.toLowerCase()})`);
+      startsAtPr = (await this.prStart(referenced, repoName)) !== undefined;
     }
-    if (detection.kind === "prompt") return detection;
+    const known = repoName ?? detection.repo.suggestion;
+    const knownRepo = known ? this.repoConfig(known) : null;
+    // The Target Branch is checked once the repo is known; the branch's own name, for a reference, once it is too.
+    const settleTarget = async (ownBranch: string | null, exists: boolean): Promise<void> => {
+      if (!target?.trim() || !known || !knownRepo) return;
+      const git = new Git(expandHome(knownRepo.path));
+      const name = await checkTarget(git, target, ownBranch, known);
+      detection.target = { name: name ?? (await git.defaultBranch()), isDefault: name === null };
+      if (name && !exists && !startsAtPr) detection.notes.push(`branch will start from ${name}`);
+    };
+    if (detection.kind === "prompt") {
+      await settleTarget(null, false);
+      return detection;
+    }
 
     const reference = detection.reference!;
     this.assertNoActiveTicket(reference);
@@ -89,6 +107,7 @@ export class Intake {
       const exists = (await git.refExists(`refs/heads/${branch}`)) || (await git.refExists(`refs/remotes/origin/${branch}`));
       detection.branch = { name: branch, exists };
       if (exists) detection.notes.push(`existing branch ${branch} will be checked out`);
+      await settleTarget(branch, exists);
     }
     return detection;
   }
@@ -149,13 +168,15 @@ export class Intake {
     mkdirSync(path.join(ticketDir, "sessions"), { recursive: true });
 
     // A new branch starts at the head of the first Referenced PR in the Ticket's own repo, so the agent sees its code.
-    const github = referenced.length ? await this.deps.githubOf(repoName) : null;
-    const start = github ? referenced.find((pr) => sameRepo(pr.url, github)) : undefined;
+    const start = await this.prStart(referenced, repoName);
 
     const git = new Git(expandHome(repo.path));
+    let target: string | null;
     let existed: boolean;
     try {
-      ({ existed } = await git.addWorktree(worktree, branch, start?.number));
+      // Checked before the worktree is made, so a refused Target Branch leaves nothing behind.
+      target = request.target?.trim() ? await checkTarget(git, request.target, branch, repoName) : null;
+      ({ existed } = await git.addWorktree(worktree, branch, { fromPr: start?.number, target }));
     } catch (error) {
       rmSync(ticketDir, { recursive: true, force: true });
       throw error;
@@ -163,7 +184,7 @@ export class Intake {
 
     try {
       // Pinned last, so a refused Intake numbers no Version.
-      const ticket = tickets.insert({ ...row, name: named.name, pipeline_version: this.deps.versions.pin(pipeline), branch, worktree });
+      const ticket = tickets.insert({ ...row, name: named.name, pipeline_version: this.deps.versions.pin(pipeline), branch, target_branch: target, worktree });
       // A Referenced link is refused only on an Abandoned Ticket, which a new one is not.
       for (const pr of referenced) {
         this.deps.links.link(ticket, pr.url, "referenced", "human");
@@ -175,6 +196,12 @@ export class Intake {
       rmSync(ticketDir, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  /** The first Referenced PR in the Ticket's own repo, whose head a new branch starts at; undefined when there is none. */
+  private async prStart(referenced: PrLookup[], repoName: string): Promise<PrLookup | undefined> {
+    const github = referenced.length ? await this.deps.githubOf(repoName) : null;
+    return github ? referenced.find((pr) => sameRepo(pr.url, github)) : undefined;
   }
 
   /** The configured repo whose GitHub origin is the PR's repo; the PR must name its repo, since no Ticket repo can yet. */
@@ -222,6 +249,25 @@ export class Intake {
   private referenceBranch(tracker: Tracker, reference: string, title: string): string {
     return branchName(this.deps.config.branch_prefix, tracker.branchKey(reference), slugify(title));
   }
+}
+
+/**
+ * A Target Branch named at Intake, checked against the repo after a fetch: a
+ * valid branch name, on origin or local, and not the Ticket's own branch.
+ * Returns the name, or null when it is the repo's default branch, which a
+ * Ticket records as no Target Branch at all.
+ */
+export async function checkTarget(git: Git, target: string, ownBranch: string | null, repoName: string): Promise<string | null> {
+  const name = target.trim();
+  try {
+    await git.exec(["check-ref-format", "--branch", name]);
+  } catch {
+    throw new IntakeError(`Target Branch ${name} is not a valid branch name`);
+  }
+  if (ownBranch !== null && name === ownBranch) throw new IntakeError(`Target Branch ${name} is the Ticket's own branch; name the branch its work should go into`);
+  await git.fetch();
+  if (!(await git.resolveBranch(name))) throw new IntakeError(`${missingTarget(name)} in repo ${repoName}`);
+  return name === (await git.defaultBranch()) ? null : name;
 }
 
 /** A JIRA key cannot land in a GitHub-tracked repo, nor the reverse. */

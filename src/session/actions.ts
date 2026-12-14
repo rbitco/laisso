@@ -61,7 +61,7 @@ export class Actions {
     const changes: TickChange[] = [];
     for (const ticket of this.deps.tickets.list()) {
       const stage = this.deps.progress.dueAction(ticket);
-      if (stage) changes.push({ ticket: ticket.id, summary: this.start(ticket, stage) });
+      if (stage) changes.push({ ticket: ticket.id, summary: await this.start(ticket, stage) });
     }
     return changes;
   }
@@ -87,9 +87,14 @@ export class Actions {
    * spawned now, and it is judged when the process closes. The running
    * Session keeps the tick off the Ticket meanwhile.
    */
-  private start(ticket: TicketRow, stage: ActionStage): string {
+  private async start(ticket: TicketRow, stage: ActionStage): Promise<string> {
     const { sessions, home, log, visits } = this.deps;
     const id = randomUUID();
+    // Built before the Session row is written, so no await sits between the row and its spawn.
+    const env = await actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage.name, id, stage.with);
+    // A human may have moved the Ticket while the env was built (a Skip, say): start only what is still due.
+    const fresh = this.deps.tickets.get(ticket.id);
+    if (!fresh || this.deps.progress.dueAction(fresh)?.name !== stage.name) return `${stage.name}: no longer due`;
     // Each run picks afresh: a pick an earlier, failed run left is not this one's.
     if (visits.current(ticket.id)?.picked_route) visits.pick(ticket.id, null);
     const dir = path.join(home.ticketsDir, ticket.id, "sessions");
@@ -107,7 +112,7 @@ export class Actions {
       return `started ${stage.name}`;
     }
     const messages = new LatestMessageTracker(actionLine);
-    const command = runCommand(action, ticket.worktree, actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage.name, row.id, stage.with), {
+    const command = runCommand(action, ticket.worktree, env, {
       onOutput: (chunk) => {
         writeSync(fd, chunk);
         this.deps.stdoutWritten?.(ticket.id, id);

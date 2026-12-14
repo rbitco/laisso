@@ -13,6 +13,8 @@ export interface Detection {
   title: string | null;
   /** The branch intake will use, once the repo is known, and whether it already exists locally or on origin. */
   branch: { name: string; exists: boolean } | null;
+  /** The Target Branch named at Intake, once checked against the known repo; isDefault when it is the repo's default branch. Null when none was named. */
+  target: { name: string; isDefault: boolean } | null;
   /** Things to say before confirming: an existing branch, for instance. */
   notes: string[];
 }
@@ -71,6 +73,7 @@ export function detect(config: Config, input: string, pipelines: string[], repo?
     pipeline: { suggestion: (chosenRepo && byRepo[chosenRepo]) || fallback, choices: pipelines, byRepo },
     title: null,
     branch: null,
+    target: null,
     notes: [],
   };
 }

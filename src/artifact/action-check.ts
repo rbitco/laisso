@@ -98,7 +98,7 @@ export class ActionChecks {
     const missing = missingParams(action, params);
     if (missing.length) return cannot(`${name} needs ${missing.map((p) => `with.${p}`).join(", ")}`);
     if (!existsSync(ticket.worktree)) return cannot(`the worktree ${ticket.worktree} is missing`);
-    const command = runCommand(action, ticket.worktree, actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage, runId, params));
+    const command = runCommand(action, ticket.worktree, await actionEnv(this.deps.config, ticket, this.deps.links.links(ticket.id), stage, runId, params));
     this.live.add(command);
     const { code, killed, spawnError, tail } = await command.done.finally(() => this.live.delete(command));
     const last = lastLine(tail);
