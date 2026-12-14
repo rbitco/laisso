@@ -68,9 +68,10 @@ describe("the Intake picker", () => {
     const detection: Detection = { kind: "prompt", reference: null, repo: { suggestion: "app", choices: ["app"] }, pipeline: { suggestion: "default", choices: ["default"], byRepo: {} }, title: null, branch: null, target: null, notes: [] };
     render(<ConfirmIntake detected={{ input: "Fix it", detection }} onCancel={() => {}} onAdded={() => {}} />);
     const field = (await screen.findByText("Prerequisites")).closest("label")!.querySelector("input")!;
-    fireEvent.change(field, { target: { value: "LASSO-12, 4F3K9QZ2@done" } });
+    expect(field.placeholder).toBe("optional; LASSO-12, 4F3K9QZ2@done, LASSO-9@stage:review");
+    fireEvent.change(field, { target: { value: "LASSO-12, 4F3K9QZ2@done LASSO-9@stage:review" } });
     fireEvent.submit(field.closest("form")!);
     await waitFor(() => expect(posted).toHaveLength(1));
-    expect(posted[0]).toMatchObject({ input: "Fix it", after: "LASSO-12, 4F3K9QZ2@done" });
+    expect(posted[0]).toMatchObject({ input: "Fix it", after: "LASSO-12, 4F3K9QZ2@done LASSO-9@stage:review" });
   });
 });
