@@ -25,6 +25,7 @@ import type { Overrides } from "../session/overrides.ts";
 import type { Budgets } from "../budget/budgets.ts";
 import type { Queue } from "../session/queue.ts";
 import { Intake, IntakeError, type IntakeRequest } from "../intake/intake.ts";
+import { RetargetError, type Retarget } from "../intake/retarget.ts";
 import { PipelineError, type Pipeline } from "../pipeline/load.ts";
 import { PipelineFiles } from "../pipeline/files.ts";
 import { WouldBreak } from "../pipeline/impact.ts";
@@ -65,6 +66,8 @@ export interface AppDeps {
   /** The Pull Requests page's lists, cached in memory for every tab. */
   prLists: PrLists;
   dashboard: Dashboard;
+  /** Changes a Ticket's Target Branch before its first Stage; a Ticket mid-change takes no Trigger. */
+  retarget: Retarget;
   version: string;
   /** Needed tools PATH lacked at startup; the dashboard header lists them. */
   missingTools?: MissingTool[];
@@ -115,6 +118,7 @@ export function createApp(deps: AppDeps): Hono {
   app.onError((error, c) => {
     // A Pipeline save or delete that would stop others loading: 409, with each one it breaks, until sent with ?confirm=1.
     if (error instanceof WouldBreak) return c.json({ error: error.message, breaks: error.breaks }, 409);
+    if (error instanceof RetargetError) return c.json({ error: error.message }, 409);
     if (error instanceof IntakeError || error instanceof RunError || error instanceof TriggerError || error instanceof TerminalError || error instanceof SetupError || error instanceof PipelineError || error instanceof ConfigError) return c.json({ error: error.message }, 400);
     if (error instanceof ArtifactWarning) return c.json({ error: error.message, artifact: error.artifact, detail: error.detail, override: true }, 409);
     console.error(error);
@@ -202,6 +206,16 @@ export function createApp(deps: AppDeps): Hono {
     return c.json(ticketDetail(deps.tickets.get(ticket.id)!, viewContext()));
   });
 
+  // Change the Target Branch (LASSO-264): only before the first Stage starts; null, empty or the default's name is the default branch.
+  app.put("/api/tickets/:id/target", async (c) => {
+    const ticket = deps.tickets.find(c.req.param("id"));
+    if (!ticket) return c.json({ error: `no Ticket matches ${c.req.param("id")}` }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { target?: unknown };
+    if (body.target !== undefined && body.target !== null && typeof body.target !== "string") return c.json({ error: "target must be a branch name, or null for the default branch" }, 400);
+    const changed = await deps.retarget.change(ticket, targetOf(body.target));
+    return c.json(ticketDetail(changed, viewContext()));
+  });
+
   app.get("/api/tickets/:id", (c) => {
     const ticket = deps.tickets.find(c.req.param("id"));
     if (!ticket) return c.json({ error: `no Ticket matches ${c.req.param("id")}` }, 404);
@@ -213,6 +227,8 @@ export function createApp(deps: AppDeps): Hono {
     app.post(`/api/tickets/:id/${route}`, async (c) => {
       const ticket = deps.tickets.find(c.req.param("id"));
       if (!ticket) return c.json({ error: `no Ticket matches ${c.req.param("id")}` }, 404);
+      // The branch is moving under the Ticket: nothing may start, end or move it until that is through.
+      if (deps.retarget.busy(ticket.id)) throw new RetargetError(`Ticket ${ticketLabel(ticket)}'s Target Branch is being changed; try again`);
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       return c.json(ticketDetail(await pull(ticket, body), viewContext()));
     });

@@ -32,6 +32,8 @@ export interface ActionsDeps {
   stdoutWritten?: (ticket: string, session: string) => void;
   /** Hears a command Action end, so the tick can carry the Ticket on without waiting for the timer. */
   ended?: () => void;
+  /** Whether the Ticket's Target Branch is being changed; no Action starts on it meanwhile. */
+  busy?: (ticket: string) => boolean;
 }
 
 /** A command Action running now: its process, and how it is to be recorded when it closes. */
@@ -60,6 +62,7 @@ export class Actions {
   async runDue(): Promise<TickChange[]> {
     const changes: TickChange[] = [];
     for (const ticket of this.deps.tickets.list()) {
+      if (this.deps.busy?.(ticket.id)) continue;
       const stage = this.deps.progress.dueAction(ticket);
       if (stage) changes.push({ ticket: ticket.id, summary: await this.start(ticket, stage) });
     }
@@ -95,6 +98,7 @@ export class Actions {
     // A human may have moved the Ticket while the env was built (a Skip, say): start only what is still due.
     const fresh = this.deps.tickets.get(ticket.id);
     if (!fresh || this.deps.progress.dueAction(fresh)?.name !== stage.name) return `${stage.name}: no longer due`;
+    if (this.deps.busy?.(ticket.id)) return `${stage.name}: waits while the Target Branch changes`;
     // Each run picks afresh: a pick an earlier, failed run left is not this one's.
     if (visits.current(ticket.id)?.picked_route) visits.pick(ticket.id, null);
     const dir = path.join(home.ticketsDir, ticket.id, "sessions");

@@ -17,6 +17,7 @@ import { parsePrUrl } from "../review/github.ts";
 import type { PrState } from "../review/feedback.ts";
 import { roundDue, type PrLinkRow, type PrRole, type PrSource } from "../store/links.ts";
 import type { VersionNotice } from "../version-notice.ts";
+import { targetLock } from "../intake/retarget.ts";
 
 /** /api/health: which Laisso answered. The version and Laisso home tell an installed Laisso from a dev clone's. */
 export interface Health {
@@ -224,6 +225,8 @@ export interface TicketDetail extends TicketView {
   upgrades: UpgradeView[];
   /** Chat: the default profile in a terminal, offered on any active Ticket; null on a done or Abandoned one. */
   chat: ChatView | null;
+  /** Why the Target Branch can no longer change (LASSO-264), or null while it can: before the first Stage starts. */
+  targetLocked: string | null;
 }
 
 /**
@@ -617,7 +620,7 @@ export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail 
   const view = ticketView(ticket, ctx);
   const upgrades = upgradeViews(ctx.upgradesFor(ticket), visits, pipeline);
   const markDone = markDoneView(view, pipeline, ctx.visitsFor(ticket));
-  return { ...view, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send: sendView(ticket, pipeline, sessions), markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx) };
+  return { ...view, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send: sendView(ticket, pipeline, sessions), markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx), targetLocked: targetLock(ticket, ctx.sessionsFor(ticket), ctx.visitsFor(ticket)) };
 }
 
 function chatView(ticket: TicketRow, ctx: ViewContext): ChatView | null {
