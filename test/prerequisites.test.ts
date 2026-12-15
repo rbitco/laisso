@@ -156,6 +156,28 @@ describe("the Prerequisites store", () => {
     expect(prerequisites.gatedTickets()).toEqual([]);
   });
 
+  it("finds the active Tickets still waiting on a Prerequisite, and removes one row", async () => {
+    const { tickets, prerequisites, changed } = await open();
+    for (const id of ["A", "D"]) tickets.insert(ticket(id));
+    tickets.insert(ticket("B"), "2026-12-14T10:00:00Z", [
+      { prerequisite: "A", threshold: "merged", stage: null, met_at: null },
+      { prerequisite: "D", threshold: "done", stage: null, met_at: null },
+    ]);
+    tickets.insert(ticket("C"), "2026-12-14T10:01:00Z", [{ prerequisite: "A", threshold: "done", stage: null, met_at: "2026-12-14T10:01:00Z" }]);
+    tickets.insert(ticket("E"), "2026-12-14T10:02:00Z", [{ prerequisite: "A", threshold: "merged", stage: null, met_at: null }]);
+    tickets.insert(ticket("F"), "2026-12-14T10:03:00Z", [{ prerequisite: "A", threshold: "merged", stage: null, met_at: null }]);
+    tickets.update("F", { state: "done" });
+    // C's is met, F is no longer active.
+    expect(prerequisites.waitingOn("A").map((r) => r.ticket)).toEqual(["B", "E"]);
+
+    changed.length = 0;
+    expect(prerequisites.remove("B", "A")).toBe(true);
+    expect(changed).toEqual(["B"]);
+    expect(prerequisites.forTicket("B").map((r) => r.prerequisite)).toEqual(["D"]);
+    expect(prerequisites.remove("B", "A")).toBe(false);
+    expect(prerequisites.waitingOn("A").map((r) => r.ticket)).toEqual(["E"]);
+  });
+
   it("lands the Ticket and its Prerequisites together, or neither", async () => {
     const { tickets, prerequisites } = await open();
     // A Prerequisite that names no Ticket breaks the foreign key: the Ticket is not made either.

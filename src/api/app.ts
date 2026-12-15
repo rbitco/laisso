@@ -270,7 +270,7 @@ export function createApp(deps: AppDeps): Hono {
     if (typeof body.stage !== "string" || !body.stage) throw new TriggerError("stage must name the Stage to send the Ticket to");
     if (body.instructions !== undefined && body.instructions !== null && typeof body.instructions !== "string") throw new TriggerError("instructions must be text");
     if (body.route !== undefined && body.route !== null && (typeof body.route !== "string" || !body.route)) throw new TriggerError("route must name a declared Route, or be left out to send with only your words");
-    const sent = deps.progress.send(ticket, { stage: body.stage, note: typeof body.instructions === "string" ? body.instructions.trim() || null : null, route: typeof body.route === "string" ? body.route : null });
+    const sent = await deps.progress.send(ticket, { stage: body.stage, note: typeof body.instructions === "string" ? body.instructions.trim() || null : null, route: typeof body.route === "string" ? body.route : null });
     await deps.tick.run("start");
     return deps.tickets.get(sent.id)!;
   });

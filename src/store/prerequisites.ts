@@ -30,7 +30,7 @@ export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold"
 /**
  * A Ticket's Prerequisites (LASSO-263). A Ticket is Gated while it is active
  * and any of its Prerequisites is unmet. `meet` stamps a row once; nothing
- * clears it, so a met Prerequisite never re-gates.
+ * clears it, so a met Prerequisite never re-gates. `remove` deletes one outright.
  */
 export class Prerequisites {
   private db: DatabaseSync;
@@ -87,6 +87,20 @@ export class Prerequisites {
   /** Mark one Prerequisite met; a row already met keeps the time it was first met. True when this call met it. */
   meet(ticket: string, prerequisite: string, now: string = new Date().toISOString()): boolean {
     const done = this.db.prepare(`UPDATE prerequisites SET met_at = ? WHERE ticket = ? AND prerequisite = ? AND met_at IS NULL`).run(now, ticket, prerequisite);
+    if (done.changes) this.changed(ticket);
+    return done.changes > 0;
+  }
+
+  /** The unmet rows that name `prerequisite`, of Tickets still active: who is waiting on it. */
+  waitingOn(prerequisite: string): PrerequisiteRow[] {
+    return this.db
+      .prepare(`SELECT p.* FROM prerequisites p JOIN tickets t ON t.id = p.ticket WHERE p.prerequisite = ? AND p.met_at IS NULL AND t.state = 'active' ORDER BY t.created_at, p.rowid`)
+      .all(prerequisite) as unknown as PrerequisiteRow[];
+  }
+
+  /** Remove one Prerequisite from a Ticket, as a human waiving it does. True when there was one. */
+  remove(ticket: string, prerequisite: string): boolean {
+    const done = this.db.prepare(`DELETE FROM prerequisites WHERE ticket = ? AND prerequisite = ?`).run(ticket, prerequisite);
     if (done.changes) this.changed(ticket);
     return done.changes > 0;
   }

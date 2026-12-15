@@ -108,7 +108,8 @@ Prerequisite stays met, even if either Ticket later Routes backward. A
 Stage threshold (`--after LASSO-12@stage:review`) is met once the other
 Ticket is at that Stage or past it in its pinned Pipeline Version, or done;
 an upgrade that removes that Stage before it is met Flags the Tickets it
-gates. A Prerequisite that is Abandoned Flags the Tickets that need it.
+gates. A Prerequisite that is Abandoned Flags the Tickets that need it. Clearing
+that Flag waives it.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:

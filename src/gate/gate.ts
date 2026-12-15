@@ -8,7 +8,7 @@ import type { Visits } from "../store/visits.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import type { Progress } from "../session/progress.ts";
 import { isMet, reachedOf, type Reached } from "../intake/prerequisites.ts";
-import { Git } from "../git.ts";
+import { refreshBranch, type Refresh } from "./refresh.ts";
 
 export interface GateDeps {
   tickets: Tickets;
@@ -21,7 +21,7 @@ export interface GateDeps {
   progress: Progress;
   log: Logger;
   /** Moves an untouched branch to its base's fresh tip as the gate opens; git in the worktree unless a test says otherwise. */
-  refresh?: (ticket: TicketRow) => Promise<"refreshed" | "kept">;
+  refresh?: Refresh;
   /** Told when a gate that outlasted its tick opens. */
   late?: () => void;
 }
@@ -103,13 +103,7 @@ export class Gate {
   }
 
   /** Bring an untouched branch up to its base's tip; a branch with work, or a git that fails, is left as it is. */
-  private async refresh(ticket: TicketRow): Promise<void> {
-    const refresh = this.deps.refresh ?? ((t: TicketRow) => new Git(t.worktree).refreshUntouched(t.target_branch));
-    try {
-      const outcome = await refresh(ticket);
-      this.deps.log.info(outcome === "refreshed" ? "gate.branch_refreshed" : "gate.branch_kept", { ticket: ticket.id, branch: ticket.branch });
-    } catch (error) {
-      this.deps.log.warn("gate.branch_kept", { ticket: ticket.id, branch: ticket.branch, error: error instanceof Error ? error.message : String(error) });
-    }
+  private refresh(ticket: TicketRow): Promise<void> {
+    return refreshBranch(ticket, this.deps.log, this.deps.refresh);
   }
 }

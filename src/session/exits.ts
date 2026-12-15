@@ -58,8 +58,9 @@ export class Exits {
    */
   async retry(ticket: TicketRow, profile?: unknown): Promise<TicketRow> {
     const { progress, terminal, tick, runs, overrides } = this.deps;
-    // Flagged while Gated (LASSO-265): Retry only clears the Flag; the first Stage starts when the gate opens.
-    if (ticket.state === "active" && ticket.flagged_at && progress.gated(ticket)) return this.cleared(ticket, "retry", async () => undefined);
+    // Flagged while Gated (LASSO-265): Retry only clears the Flag; the first Stage starts when the gate opens. With an
+    // Abandoned Prerequisite to waive (LASSO-267) it retries as usual, and cleared() waives it first.
+    if (ticket.state === "active" && ticket.flagged_at && progress.gated(ticket) && !progress.abandonedPrerequisites(ticket).length) return this.cleared(ticket, "retry", async () => undefined);
     const { pipeline, stage } = progress.flaggedStage(ticket);
     if (stage.kind === "runner") this.affordable(ticket, pipeline, stage);
     if (profile !== undefined && profile !== null) ticket = overrides.set(ticket, stage.name, profile);
@@ -254,9 +255,14 @@ export class Exits {
     if (refusal) throw new TriggerError(`${refusal.detail}; Extend the Budget first`);
   }
 
-  /** Clear the Flag, act while nothing else can see the Ticket idle, then tell the tracker. */
+  /**
+   * Clear the Flag, act while nothing else can see the Ticket idle, then tell the tracker. Abandoned Prerequisites
+   * are waived first; if another is still unmet, the Flag clears and the Ticket is Gated again without acting.
+   */
   private async cleared(ticket: TicketRow, exit: string, act: (cleared: TicketRow) => Promise<unknown>): Promise<TicketRow> {
     const { progress, tickets } = this.deps;
+    // waiveAbandoned refuses if the Ticket changed during its refresh; unflag below also refuses a cleared Flag.
+    if ((await progress.waiveAbandoned(tickets.get(ticket.id) ?? ticket)).still) return progress.stillGated(ticket.id, exit);
     const cleared = progress.unflag(ticket.id, exit);
     try {
       await act(cleared);
