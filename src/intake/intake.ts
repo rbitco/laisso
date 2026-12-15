@@ -16,7 +16,8 @@ import { parsePrRef, parsePrUrl, PullRequestError, type PrLookup, type PullReque
 import type { GitHubRepo } from "../prs/query.ts";
 import type { PrLinks } from "../store/links.ts";
 import type { NewPrerequisite, Prerequisites, Threshold } from "../store/prerequisites.ts";
-import { isMet, parseAfter } from "./prerequisites.ts";
+import type { Visits } from "../store/visits.ts";
+import { isMet, parseAfter, reachedOf, thresholdLabel } from "./prerequisites.ts";
 
 export class IntakeError extends Error {}
 
@@ -30,7 +31,7 @@ export interface IntakeRequest {
   prs?: string[];
   /** The Target Branch: where a new branch starts and the Ticket's PRs go; omitted, the repo's default branch. */
   target?: string | null;
-  /** Prerequisites, as `laisso add --after` takes them: a Ticket, then `@merged` (the default) or `@done`. */
+  /** Prerequisites, as `laisso add --after` takes them: a Ticket, then `@merged` (the default), `@done` or `@stage:<name>`. */
   after?: string[];
 }
 
@@ -38,6 +39,8 @@ export interface IntakeRequest {
 export interface FoundPrerequisite {
   of: TicketRow;
   threshold: Threshold;
+  /** The Stage a `stage` threshold names; null for the others. */
+  stage: string | null;
   met: boolean;
 }
 
@@ -53,6 +56,8 @@ export interface IntakeDeps {
   tickets: Tickets;
   versions: PipelineVersions;
   links: PrLinks;
+  /** Where a Prerequisite's Visits are read, for a `stage` threshold already met. */
+  visits: Visits;
   /** Where each Prerequisite given at Intake is checked for a cycle. */
   prerequisites: Prerequisites;
   /** gh, to confirm each PR given at Intake. */
@@ -82,7 +87,7 @@ export class Intake {
     if (prs.length && !repoName) repoName = await this.repoOfPr(prs[0]!);
     const offered = offeredPipelines(home.pipelinesDir);
     const detection = detect(config, input, offered.names, repoName, offered.broken);
-    for (const p of prerequisites) detection.notes.push(`after ${ticketLabel(p.of)} (${p.threshold}): ${p.met ? "already met" : "not met yet; the first Stage waits for it"}`);
+    for (const p of prerequisites) detection.notes.push(`after ${ticketLabel(p.of)} (${thresholdLabel(p)}): ${p.met ? "already met" : "not met yet; the first Stage waits for it"}`);
     let startsAtPr = false;
     if (repoName && prs.length) {
       detection.repo.suggestion = repoName;
@@ -202,7 +207,7 @@ export class Intake {
     try {
       // Pinned last, so a refused Intake numbers no Version.
       const now = new Date().toISOString();
-      const rows: NewPrerequisite[] = prerequisites.map((p) => ({ prerequisite: p.of.id, threshold: p.threshold, met_at: p.met ? now : null }));
+      const rows: NewPrerequisite[] = prerequisites.map((p) => ({ prerequisite: p.of.id, threshold: p.threshold, stage: p.stage, met_at: p.met ? now : null }));
       const ticket = tickets.insert({ ...row, name: named.name, pipeline_version: this.deps.versions.pin(pipeline), branch, target_branch: target, worktree }, now, rows);
       // A Referenced link is refused only on an Abandoned Ticket, which a new one is not.
       for (const pr of referenced) {
@@ -219,11 +224,12 @@ export class Intake {
 
   /**
    * Each `--after` found, in the order given. Refused: a bad threshold, a Ticket
-   * nothing matches, an Abandoned one, the same Ticket twice, and one that would
-   * close a loop of Prerequisites back to `ticket` (none can, for a Ticket not yet made).
+   * nothing matches, an Abandoned one, the same Ticket twice, one that would
+   * close a loop of Prerequisites back to `ticket` (none can, for a Ticket not yet made),
+   * and a Stage the Ticket's pinned Pipeline Version does not have.
    */
   private findPrerequisites(after: string[], ticket: string | null): FoundPrerequisite[] {
-    const { tickets, links, prerequisites } = this.deps;
+    const { tickets, links, prerequisites, visits, versions, home } = this.deps;
     const found: FoundPrerequisite[] = [];
     for (const text of after) {
       const spec = parseAfter(text);
@@ -234,7 +240,25 @@ export class Intake {
       if (of.state === "abandoned") throw new IntakeError(`--after ${text.trim()}: ${label} is Abandoned`);
       if (found.some((f) => f.of.id === of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} is already a Prerequisite`);
       if (ticket !== null && prerequisites.wouldCycle(ticket, of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} already waits on this Ticket`);
-      found.push({ of, threshold: spec.threshold, met: isMet(of, spec.threshold, links.links(of.id)) });
+      if (spec.threshold !== "stage") {
+        found.push({ of, threshold: spec.threshold, stage: null, met: isMet(of, spec.threshold, links.links(of.id)) });
+        continue;
+      }
+      let pipeline: Pipeline;
+      try {
+        pipeline = versions.forTicket(of, home.pipelinesDir);
+      } catch (error) {
+        if (error instanceof PipelineError) throw new IntakeError(`--after ${text.trim()}: ${label}'s Pipeline cannot be read: ${error.message}`);
+        throw error;
+      }
+      const stage = spec.stage!;
+      const names = pipeline.stages.map((s) => s.name);
+      if (!names.includes(stage)) {
+        const version = of.pipeline_version === null ? pipeline.name : `${pipeline.name} v${of.pipeline_version}`;
+        throw new IntakeError(`--after ${text.trim()}: ${label}'s Pipeline (${version}) has no Stage ${stage}; it has ${names.join(", ")}`);
+      }
+      const reached = reachedOf(of, pipeline, visits.forTicket(of.id));
+      found.push({ of, threshold: "stage", stage, met: isMet(of, "stage", links.links(of.id), stage, reached) });
     }
     return found;
   }

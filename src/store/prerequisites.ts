@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { TicketRow } from "./tickets.ts";
 
-/** How far a Prerequisite must get: `merged`, every Owned PR merged (or the Ticket done); `done`, the Ticket done. */
-export type Threshold = "merged" | "done";
-
-export const THRESHOLDS: readonly Threshold[] = ["merged", "done"];
+/**
+ * How far a Prerequisite must get: `merged`, every Owned PR merged (or the Ticket done);
+ * `done`, the Ticket done; `stage`, the Ticket at the row's Stage or past it (or done).
+ */
+export type Threshold = "merged" | "done" | "stage";
 
 /** One Prerequisite of a Ticket (CONTEXT.md: Prerequisite). Once `met_at` is set it is never cleared. */
 export interface PrerequisiteRow {
@@ -12,6 +13,8 @@ export interface PrerequisiteRow {
   /** The id of the Ticket that must reach the threshold. */
   prerequisite: string;
   threshold: Threshold;
+  /** The Stage a `stage` threshold names; null for every other threshold. */
+  stage: string | null;
   met_at: string | null;
   created_at: string;
 }
@@ -22,7 +25,7 @@ export interface PrerequisiteWithTicket extends PrerequisiteRow {
 }
 
 /** What Intake records for each Prerequisite: already met ones carry when that was seen. */
-export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold" | "met_at">;
+export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold" | "stage" | "met_at">;
 
 /**
  * A Ticket's Prerequisites (LASSO-263). A Ticket is Gated while it is active
@@ -40,8 +43,8 @@ export class Prerequisites {
 
   /** Record a Ticket's Prerequisites; `Tickets.insert` calls this inside the write that makes the Ticket. */
   add(ticket: string, rows: NewPrerequisite[], now: string = new Date().toISOString()): void {
-    const insert = this.db.prepare(`INSERT INTO prerequisites (ticket, prerequisite, threshold, met_at, created_at) VALUES (?, ?, ?, ?, ?)`);
-    for (const row of rows) insert.run(ticket, row.prerequisite, row.threshold, row.met_at, now);
+    const insert = this.db.prepare(`INSERT INTO prerequisites (ticket, prerequisite, threshold, stage, met_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`);
+    for (const row of rows) insert.run(ticket, row.prerequisite, row.threshold, row.stage, row.met_at, now);
   }
 
   /** The Ticket's Prerequisites, in the order they were given. */
@@ -64,6 +67,13 @@ export class Prerequisites {
   gated(ticket: Pick<TicketRow, "id" | "state">): boolean {
     if (ticket.state !== "active") return false;
     return this.db.prepare(`SELECT 1 FROM prerequisites WHERE ticket = ? AND met_at IS NULL LIMIT 1`).get(ticket.id) !== undefined;
+  }
+
+  /** The unmet `stage` Prerequisites that name `prerequisite`: the ones an upgrade of that Ticket may strand. */
+  waitingOnStage(prerequisite: string): PrerequisiteRow[] {
+    return this.db
+      .prepare(`SELECT * FROM prerequisites WHERE prerequisite = ? AND threshold = 'stage' AND met_at IS NULL ORDER BY created_at, rowid`)
+      .all(prerequisite) as unknown as PrerequisiteRow[];
   }
 
   /** The ids of every active Ticket that is Gated, oldest first. */

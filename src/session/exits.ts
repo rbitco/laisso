@@ -53,10 +53,13 @@ export class Exits {
   /**
    * Retry: a fresh Session of the Stage the Ticket stopped at. With a profile
    * ("retry with…") it first sets the Stage's override to it, so this Session
-   * and every later one of the Stage run under it until cleared.
+   * and every later one of the Stage run under it until cleared. On a Ticket
+   * Flagged while Gated it only clears the Flag: the Ticket stays Gated.
    */
   async retry(ticket: TicketRow, profile?: unknown): Promise<TicketRow> {
     const { progress, terminal, tick, runs, overrides } = this.deps;
+    // Flagged while Gated (LASSO-265): Retry only clears the Flag; the first Stage starts when the gate opens.
+    if (ticket.state === "active" && ticket.flagged_at && progress.gated(ticket)) return this.cleared(ticket, "retry", async () => undefined);
     const { pipeline, stage } = progress.flaggedStage(ticket);
     if (stage.kind === "runner") this.affordable(ticket, pipeline, stage);
     if (profile !== undefined && profile !== null) ticket = overrides.set(ticket, stage.name, profile);

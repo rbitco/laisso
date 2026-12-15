@@ -195,7 +195,7 @@ export function ConfirmIntake({ detected, onCancel, onAdded }: { detected: Detec
           {/* Prerequisites, as `laisso add --after` takes them: Tickets the first Stage waits on, split on commas or spaces. */}
           <label className="name-field">
             <span className="field-label">Prerequisites</span>
-            <input name="after" value={after} disabled={adding} placeholder="optional; LASSO-12, 4F3K9QZ2@done" spellCheck={false} onChange={(ev) => setAfter(ev.target.value)} />
+            <input name="after" value={after} disabled={adding} placeholder="optional; LASSO-12, 4F3K9QZ2@done, LASSO-9@stage:review" spellCheck={false} onChange={(ev) => setAfter(ev.target.value)} />
           </label>
         </div>
         <Picker

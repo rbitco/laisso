@@ -79,13 +79,19 @@ further to keep stacked Tickets in step.
 
 ## Waiting on another Ticket
 
-`laisso add ... --after <ticket>[@merged|@done]` (repeatable; the dashboard's
+`laisso add ... --after <ticket>[@merged|@done|@stage:<name>]` (repeatable; the dashboard's
 Prerequisites field takes the same list) makes the new Ticket's first Stage
 wait on each named Ticket, a **Prerequisite**. `<ticket>` is a tracker
 reference, id or short id. `@merged`, the default, is met once that Ticket has at
 least one Owned PR and every one is merged, or it is done; `@done` only once
-it is done. Intake refuses a Ticket that matches nothing, an Abandoned one,
-and one that would make a cycle.
+it is done. `@stage:<name>` is met once that Ticket is at the named Stage or
+any later one in its pinned Pipeline Version, or done: `--after
+LASSO-12@stage:review` starts once LASSO-12 reaches review. A Ticket that
+reached the Stage and was Routed back still counts. A bare `@review` is
+refused with "did you mean @stage:review?". Intake refuses a Ticket that
+matches nothing, an Abandoned one, one that would make a cycle, and a Stage
+the other Ticket's Pipeline Version does not have (the error lists its
+Stages).
 
 While any Prerequisite is unmet the Ticket is **Gated**: it takes no
 concurrency slot, never queues and runs nothing. Only Abandon works on it;
@@ -97,6 +103,16 @@ reset to the fresh tip of its base first.
 
 A Gated Ticket stays Gated when a Prerequisite is Abandoned; its why line
 says so. Abandon it, or intake it again without that `--after`.
+
+If the other Ticket is upgraded to a Pipeline Version without the named Stage
+before the Prerequisite is met, the waiting Ticket is Flagged
+`prerequisite.stage_missing` (see [flags.md](flags.md)). The Gate passes over
+it while Flagged. Retry (shown as Clear Flag) clears the Flag and leaves it
+Gated: it then opens when the other Ticket is done, or is upgraded to a
+Version that has the Stage again and reaches it. Otherwise Abandon it. A
+later upgrade to another Version that also lacks the Stage does not Flag it
+again. If the other Ticket had already reached the Stage before the upgrade,
+the Prerequisite is stamped met instead.
 
 To build on another Ticket's unmerged work instead, start from its branch
 with `--target` (above) rather than waiting.

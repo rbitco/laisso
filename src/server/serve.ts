@@ -166,7 +166,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   const retarget = new Retarget({ tickets, sessions, visits, log, checkRunning: (ticket) => checks.running(ticket) });
   const busy = (ticket: string) => retarget.busy(ticket);
   const watch = new Watch({ tickets, visits, progress, checks, log, late, busy });
-  const gate = new Gate({ tickets, prerequisites, links, progress, log, late });
+  const gate = new Gate({ tickets, prerequisites, links, visits, versions, pipelinesDir: home.pipelinesDir, progress, log, late });
   const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail), busy });
   const queue = new Queue({ home, tickets, sessions, progress, log, cap: config.concurrency });
   const runs = new Runs({ config, home, tickets, links, sessions, visits, log, progress, budgets, queue, review, checks, stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }), ended: () => tick.kick("session-end"), busy });
@@ -219,7 +219,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   );
   const overrides = new Overrides({ config, home, tickets, progress, log });
   const exits = new Exits({ tickets, sessions, log, progress, runs, terminal, budgets, tick, teardown, overrides });
-  const upgrade = new VersionUpgrade({ home, tickets, versions, sessions, visits, progress, log, mirror });
+  const upgrade = new VersionUpgrade({ home, tickets, versions, sessions, visits, progress, prerequisites, log, mirror });
   const missingTools = startupToolCheck(config, home, tickets, log);
   // The package on disk is read again at each check: after `npm update -g` it is newer than this process.
   const onDisk = () => {

@@ -1,11 +1,13 @@
 import type { LaissoHome } from "../server/home.ts";
 import type { Logger } from "../server/log.ts";
-import type { Tickets, TicketRow } from "../store/tickets.ts";
+import { ticketLabel, type Tickets, type TicketRow } from "../store/tickets.ts";
+import type { Prerequisites } from "../store/prerequisites.ts";
 import type { PipelineVersions } from "../store/versions.ts";
 import type { Sessions } from "../store/sessions.ts";
 import type { ChosenBy, Visits } from "../store/visits.ts";
 import type { Mirror } from "../tracker/mirror.ts";
 import { loadPipeline, pipelineFile, type Pipeline } from "../pipeline/load.ts";
+import { isMet, reachedOf, type Reached } from "../intake/prerequisites.ts";
 import { TriggerError, type Progress } from "./progress.ts";
 
 /** A pending or held Route pick an upgrade affects: it follows its Route's new `to:`, or is dropped when the Route or its target is gone. */
@@ -54,6 +56,8 @@ export interface UpgradeDeps {
   sessions: Sessions;
   visits: Visits;
   progress: Progress;
+  /** Tickets waiting on a Stage of this one, Flagged when the new Version lacks it (LASSO-265). */
+  prerequisites: Prerequisites;
   log: Logger;
   mirror: Mirror;
 }
@@ -119,7 +123,8 @@ export class VersionUpgrade {
   /**
    * Upgrade the Ticket. `stage` picks the landing; left out, or naming its own Stage, the Visit continues there, which
    * needs the new Version to have that Stage. A pick the upgrade drops needs `drop: true`, the human having seen the
-   * warning. A new landing clears a Flag and a hold, as a send does, and ends terminal Sessions on the Stage left.
+   * warning. A new landing clears a Flag and a hold, as a send does, and ends terminal Sessions on the Stage left. A
+   * Gated Ticket may only land on the new Version's first Stage, and keeps its Flag.
    */
   upgrade(ticket: TicketRow, request: UpgradeRequest): TicketRow {
     const { tickets, log, progress } = this.deps;
@@ -130,12 +135,20 @@ export class VersionUpgrade {
     if (landing !== null && !plan.stages.includes(landing)) throw new TriggerError(`${ticket.pipeline} v${plan.to} has no Stage named ${landing}; it has ${plan.stages.join(", ")}`);
     const stays = landing === null || landing === ticket.stage;
     if (stays && !plan.keeps) throw new TriggerError(`${ticket.pipeline} v${plan.to} has no Stage named ${ticket.stage}; pick the Stage the Ticket lands on`);
+    // A Gated Ticket has not started its first Stage: it must end up on the new Version's first Stage, never past it,
+    // and keeps its Flag and stays quiet until the Gate opens.
+    const gated = progress.gated(ticket);
+    const first = plan.stages[0]!;
+    if (gated && (landing ?? ticket.stage) !== first) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: it must land on ${first}, the first Stage of ${ticket.pipeline} v${plan.to}`);
     const drop = stays && plan.pick?.dropped ? plan.pick : null;
     if (drop && request.drop !== true) throw new TriggerError(`${drop.dropped}; upgrading drops the ${drop.by ?? "earlier"} pick of it. Confirm with drop: true`);
+    // Where the Ticket got to in its old Version, read before the upgrade changes the Stage order a `stage` threshold counts by.
+    const old = this.deps.versions.get(ticket.pipeline, plan.from!);
+    const before = old ? reachedOf(ticket, old, this.deps.visits.forTicket(ticket.id)) : null;
     const version = this.deps.versions.pin(plan.pipeline);
     const now = new Date().toISOString();
     if (!stays) progress.endHumanSessions(ticket);
-    const clear: Partial<TicketRow> = stays ? {} : { holding_since: null, runnable_since: null, ...(ticket.flagged_at ? { flagged_at: null, flag_reason: null, flag_detail: null, unflagged_at: now } : {}) };
+    const clear: Partial<TicketRow> = stays || gated ? {} : { holding_since: null, runnable_since: null, ...(ticket.flagged_at ? { flagged_at: null, flag_reason: null, flag_detail: null, unflagged_at: now } : {}) };
     const { ticket: upgraded } = tickets.upgrade(ticket.id, { version, stages: plan.stages }, { landing: stays ? null : landing, drop: drop && { route: drop.route, to: drop.from } }, clear, now);
     log.info("ticket.upgraded", {
       ticket: ticket.id,
@@ -147,8 +160,32 @@ export class VersionUpgrade {
       route_to: stays && plan.pick && !drop ? plan.pick.to : null,
       dropped: drop?.route ?? null,
     });
-    if (!stays) progress.entered(upgraded, plan.pipeline.stages.find((s) => s.name === landing)!);
+    if (!stays && !gated) progress.entered(upgraded, plan.pipeline.stages.find((s) => s.name === landing)!);
+    this.flagStrandedPrerequisites(upgraded, before, plan.stages, now);
     this.deps.mirror.pushSoon(upgraded.id);
     return upgraded;
+  }
+
+  /**
+   * Settle the unmet `stage` Prerequisites on this Ticket across the upgrade. One whose threshold the Ticket had
+   * already reached in its old Version is stamped met, as the next Tick would have. One whose Stage this upgrade
+   * removes Flags its waiting Ticket: it cannot be met by reaching that Stage now. Only the upgrade that removes the
+   * Stage Flags, so a later upgrade to another Version without it does not Flag again. A Ticket already Flagged is
+   * left as it is.
+   */
+  private flagStrandedPrerequisites(upgraded: TicketRow, before: Reached | null, stages: string[], now: string): void {
+    const { tickets, prerequisites, progress, log } = this.deps;
+    for (const row of prerequisites.waitingOnStage(upgraded.id)) {
+      if (before && isMet(upgraded, "stage", [], row.stage, before)) {
+        if (prerequisites.meet(row.ticket, row.prerequisite, now)) log.info("gate.met", { ticket: row.ticket, prerequisite: row.prerequisite, threshold: row.threshold });
+        continue;
+      }
+      if (row.stage === null || stages.includes(row.stage) || !before?.stages.includes(row.stage)) continue;
+      const waiting = tickets.get(row.ticket);
+      if (!waiting || waiting.state !== "active" || waiting.flagged_at) continue;
+      progress
+        .flag(waiting.id, "prerequisite.stage_missing", `${ticketLabel(upgraded)} was upgraded to ${upgraded.pipeline} v${upgraded.pipeline_version}, which has no Stage ${row.stage}`)
+        .catch((error: unknown) => log.error("upgrade.flag_failed", { ticket: waiting.id, error: error instanceof Error ? error.message : String(error) }));
+    }
   }
 }
