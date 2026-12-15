@@ -79,7 +79,8 @@ _Avoid_: guardrail, boundary, limit, quota
 
 **Flagged**:
 A Ticket that has exhausted its Budget or otherwise needs a human before any
-agent may continue. It carries the reason, starts no new Session, and clears
+agent may continue, or a Gated Ticket whose Prerequisite can no longer be met
+as written. It carries the reason, starts no new Session, and clears
 only when a human retries, resumes, extends, takes over, marks done, skips,
 or abandons.
 _Avoid_: blocked, stuck, escalated
@@ -104,14 +105,20 @@ one of its Stages: a Stage of the other Ticket's Pipeline, done, or with
 every Owned PR merged. It gates the first Stage unless it names a later
 one, so earlier Stages can run against work still under way. Once met, a
 Prerequisite stays met, even if either Ticket later Routes backward. A
-Prerequisite that is Abandoned Flags the Tickets that need it. Clearing
+Stage threshold (`--after LASSO-12@stage:review`) is met once the other
+Ticket is at that Stage or past it in its pinned Pipeline Version, or done;
+an upgrade that removes that Stage before it is met Flags the Tickets it
+gates. A Prerequisite that is Abandoned Flags the Tickets that need it. Clearing
 that Flag waives it.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:
 The displayed state of a Ticket whose next Stage waits on a Prerequisite
 not yet met. It holds no slot and needs no human; Laisso rechecks each
-Tick and starts the Stage once every Prerequisite on it is met.
+Tick and starts the Stage once every Prerequisite on it is met. A Gated
+Ticket can also be Flagged, when an upgrade of the other Ticket removes
+the Stage a Prerequisite names; the Tick passes it over until a human
+clears the Flag, and it stays Gated after.
 _Avoid_: blocked, waiting, pending, held
 
 **Ledger**:

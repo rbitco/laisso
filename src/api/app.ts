@@ -87,7 +87,7 @@ const EVENT_KEEPALIVE_MS = 20_000;
 /** The one JSON API under /api. The dashboard page and the CLI are both clients of it. */
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
-  const intake = new Intake({ config: deps.config, home: deps.home, tickets: deps.tickets, versions: deps.versions, links: deps.links, prerequisites: deps.prerequisites, prs: deps.prs, githubOf: deps.githubOf });
+  const intake = new Intake({ config: deps.config, home: deps.home, tickets: deps.tickets, versions: deps.versions, links: deps.links, visits: deps.visits, prerequisites: deps.prerequisites, prs: deps.prs, githubOf: deps.githubOf });
   const baseUrl = `http://localhost:${deps.config.port}`;
   const views: Omit<ViewContext, "queuePosition" | "profiles"> = {
     baseUrl,

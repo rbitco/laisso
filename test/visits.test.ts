@@ -194,7 +194,7 @@ describe("the Visits migration", () => {
         DROP TABLE visits;
         ALTER TABLE tickets DROP COLUMN budget_routes;
       `);
-      db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(String(SCHEMA_VERSION - 6));
+      db.prepare(`UPDATE meta SET value = ? WHERE key = 'schema_version'`).run(String(SCHEMA_VERSION - 7));
     });
   }
 

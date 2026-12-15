@@ -274,7 +274,7 @@ function Prerequisites({ ticket: t }: { ticket: TicketDetail }) {
       <div className="tprs">
         {t.prerequisites.map((p) => (
           <div className="tpr" key={p.id} data-role="prerequisite" data-met={p.metAt ? "yes" : "no"}>
-            <span className="role">{"after " + p.threshold}</span>
+            <span className="role">{"after " + p.thresholdLabel}</span>
             <span className="what">
               <a href={ticketHref(p.id, null)}>{p.label}</a>
               {p.title && " " + p.title}

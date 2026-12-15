@@ -88,7 +88,7 @@ function renderDetail(t: TicketDetail): string {
 function prerequisiteBlock(t: TicketDetail): string[] {
   if (!t.prerequisites?.length) return [];
   const met = (p: TicketDetail["prerequisites"][number]) => (p.metAt ? `met ${p.metAt}` : p.state === "abandoned" ? "waiting; Abandoned" : "waiting");
-  return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.threshold.padEnd(6)}  ${met(p)}`)];
+  return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.thresholdLabel.padEnd(6)}  ${met(p)}`)];
 }
 
 /** The Ticket's PRs, one line each with its role and URL, Owned first; one line saying none when it has none. */

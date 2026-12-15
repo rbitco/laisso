@@ -349,6 +349,26 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
       CREATE INDEX prerequisites_prerequisite ON prerequisites (prerequisite);
     `);
   },
+  // Stage thresholds (LASSO-265): a Prerequisite may wait for a Stage; SQLite cannot change a CHECK in place, so the table is rebuilt.
+  (db) => {
+    db.exec(`
+      CREATE TABLE prerequisites_new (
+        ticket TEXT NOT NULL REFERENCES tickets (id),
+        prerequisite TEXT NOT NULL REFERENCES tickets (id),
+        threshold TEXT NOT NULL CHECK (threshold IN ('merged', 'done', 'stage')),
+        stage TEXT,
+        met_at TEXT,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (ticket, prerequisite),
+        CHECK ((threshold = 'stage') = (stage IS NOT NULL))
+      );
+      INSERT INTO prerequisites_new (rowid, ticket, prerequisite, threshold, stage, met_at, created_at)
+        SELECT rowid, ticket, prerequisite, threshold, NULL, met_at, created_at FROM prerequisites;
+      DROP TABLE prerequisites;
+      ALTER TABLE prerequisites_new RENAME TO prerequisites;
+      CREATE INDEX prerequisites_prerequisite ON prerequisites (prerequisite);
+    `);
+  },
 ];
 
 /**

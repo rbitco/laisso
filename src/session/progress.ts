@@ -192,7 +192,9 @@ export class Progress {
   /** The Stage a Flag exit acts on: where an active, Flagged Ticket stopped. */
   flaggedStage(ticket: TicketRow): Current {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
-    if (!ticket.flagged_at) this.notGated(ticket);
+    // Flagged while Gated, only Retry and Abandon act (LASSO-265), unless an Abandoned Prerequisite is there to
+    // waive: then every Flag exit waives it first (LASSO-267).
+    if (!ticket.flagged_at || !this.abandonedPrerequisites(ticket).length) this.notGated(ticket);
     if (!ticket.flagged_at) throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is not Flagged`);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
@@ -378,7 +380,9 @@ export class Progress {
    */
   async send(ticket: TicketRow, request: SendRequest): Promise<TicketRow> {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is ${ticket.state}`);
-    if (!ticket.flagged_at) this.notGated(ticket);
+    // Flagged while Gated, only Retry and Abandon act (LASSO-265), unless an Abandoned Prerequisite is there to
+    // waive: then every Flag exit waives it first (LASSO-267).
+    if (!ticket.flagged_at || !this.abandonedPrerequisites(ticket).length) this.notGated(ticket);
     const current = this.current(ticket);
     if ("problem" in current) throw new TriggerError(current.problem);
     const running = this.deps.sessions.running(ticket.id).find((s) => s.mode !== "terminal");
@@ -589,7 +593,7 @@ export class Progress {
   }
 
   /** The Tickets a Ticket still waits on that were Abandoned. */
-  private abandonedPrerequisites(ticket: Pick<TicketRow, "id">): TicketRow[] {
+  abandonedPrerequisites(ticket: Pick<TicketRow, "id">): TicketRow[] {
     return this.deps.prerequisites
       .withTickets(ticket.id)
       .filter((p) => p.met_at === null && p.of?.state === "abandoned")

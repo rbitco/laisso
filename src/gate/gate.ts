@@ -3,15 +3,21 @@ import type { TickChange } from "../server/tick.ts";
 import { TicketWork } from "../server/ticket-work.ts";
 import type { Tickets, TicketRow } from "../store/tickets.ts";
 import type { PrLinks } from "../store/links.ts";
-import type { Prerequisites } from "../store/prerequisites.ts";
+import type { PrerequisiteRow, Prerequisites } from "../store/prerequisites.ts";
+import type { Visits } from "../store/visits.ts";
+import type { PipelineVersions } from "../store/versions.ts";
 import type { Progress } from "../session/progress.ts";
-import { isMet } from "../intake/prerequisites.ts";
+import { isMet, reachedOf, type Reached } from "../intake/prerequisites.ts";
 import { refreshBranch, type Refresh } from "./refresh.ts";
 
 export interface GateDeps {
   tickets: Tickets;
   prerequisites: Prerequisites;
   links: PrLinks;
+  /** A `stage` threshold reads the other Ticket's Visits and its pinned Pipeline Version (LASSO-265). */
+  visits: Visits;
+  versions: PipelineVersions;
+  pipelinesDir: string;
   progress: Progress;
   log: Logger;
   /** Moves an untouched branch to its base's fresh tip as the gate opens; git in the worktree unless a test says otherwise. */
@@ -26,7 +32,8 @@ export interface GateDeps {
  * last recorded of them; each one met is stamped, and never unstamped. When
  * the last is met, the Ticket's branch is brought up to its base if it has no
  * work of its own, and the gate opens: the first Stage starts as it would have
- * at Intake, joining the queue when the cap is full.
+ * at Intake, joining the queue when the cap is full. A Flagged Ticket is passed
+ * over, stamping nothing, until its Flag is cleared.
  */
 export class Gate {
   private deps: GateDeps;
@@ -44,7 +51,8 @@ export class Gate {
 
   /** The tick's pass over Gated Tickets: one line per Ticket whose gate opened. */
   open(now: () => string = () => new Date().toISOString()): Promise<TickChange[]> {
-    return this.work.run(this.deps.prerequisites.gatedTickets(), async (id) => {
+    const unflagged = this.deps.prerequisites.gatedTickets().filter((id) => !this.deps.tickets.get(id)?.flagged_at);
+    return this.work.run(unflagged, async (id) => {
       try {
         return await this.check(id, now);
       } catch (error) {
@@ -59,7 +67,7 @@ export class Gate {
     const unmet = prerequisites.unmet(id);
     const met = unmet.filter((row) => {
       const of = tickets.get(row.prerequisite);
-      return of !== null && isMet(of, row.threshold, links.links(of.id));
+      return of !== null && isMet(of, row.threshold, links.links(of.id), row.stage, this.reached(row, of));
     });
     if (!met.length) return [];
     // Some are met, not all: stamp those now; the gate stays shut.
@@ -78,6 +86,16 @@ export class Gate {
     log.info("gate.opened", { ticket: id, stage: current.stage.name });
     progress.entered(fresh, current.stage);
     return [{ ticket: id, summary: `Prerequisites met; ${current.stage.name} may start` }];
+  }
+
+  /** Where the other Ticket has got to, for a `stage` threshold; a Pipeline that cannot be read reaches nothing. */
+  private reached(row: PrerequisiteRow, of: TicketRow): Reached | undefined {
+    if (row.threshold !== "stage") return undefined;
+    try {
+      return reachedOf(of, this.deps.versions.forTicket(of, this.deps.pipelinesDir), this.deps.visits.forTicket(of.id));
+    } catch {
+      return undefined;
+    }
   }
 
   private meet(ticket: string, prerequisite: string, threshold: string, at: string): void {
