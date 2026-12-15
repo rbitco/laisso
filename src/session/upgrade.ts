@@ -8,7 +8,7 @@ import type { ChosenBy, Visits } from "../store/visits.ts";
 import type { Mirror } from "../tracker/mirror.ts";
 import { loadPipeline, pipelineFile, type Pipeline } from "../pipeline/load.ts";
 import { gatingAt, isMet, reachedOf, type Reached } from "../intake/prerequisites.ts";
-import { isPrerequisiteFlag, STAGE_MISSING_REASON, stageMissingDetail, TriggerError, type Progress } from "./progress.ts";
+import { isPrerequisiteFlag, TriggerError, unflagPatch, type Progress } from "./progress.ts";
 
 /** A pending or held Route pick an upgrade affects: it follows its Route's new `to:`, or is dropped when the Route or its target is gone. */
 export interface PickAcross {
@@ -163,10 +163,13 @@ export class VersionUpgrade {
     if (!stays) progress.endHumanSessions(ticket);
     // Gated before and after, it keeps its Flag and stays quiet until the Gate opens.
     const stillGated = gated && gatingAt(unmet, plan.stages, landing ?? ticket.stage).length > 0;
+    const gatedBefore = progress.gatingIds(ticket);
     const unflags = ticket.flagged_at !== null && !stillGated && (!stays || isPrerequisiteFlag(ticket.flag_reason));
     const clear: Partial<TicketRow> = {
       ...(stays ? {} : { holding_since: null, runnable_since: null }),
-      ...(unflags ? { flagged_at: null, flag_reason: null, flag_detail: null, unflagged_at: now } : {}),
+      ...(unflags ? unflagPatch(ticket, now) : {}),
+      // The upgrade opens the gate: a wait Stage's time limit counts from here, as when the Gate opens it.
+      ...(gated && !stillGated ? { unflagged_at: now } : {}),
     };
     const { ticket: upgraded } = tickets.upgrade(ticket.id, { version, stages: plan.stages }, { landing: stays ? null : landing, drop: drop && { route: drop.route, to: drop.from } }, clear, now);
     log.info("ticket.upgraded", {
@@ -181,7 +184,10 @@ export class VersionUpgrade {
     });
     // A landing is an arrival; so is staying when the new Version's order moves the Stage across its gate, either way.
     const crossed = !upgraded.flagged_at && progress.gated(upgraded) !== gated;
-    if (!stays || crossed) progress.entered(upgraded, plan.pipeline.stages.find((s) => s.name === upgraded.stage)!);
+    if (!upgraded.flagged_at && (!stays || crossed)) progress.entered(upgraded, plan.pipeline.stages.find((s) => s.name === upgraded.stage)!);
+    // Gated throughout, it may have come under another gate, which is Flagged now if it can never open. Only a new one:
+    // a human may have cleared the Flag for one that gated it before.
+    else progress.flagUnmeetable(upgraded, progress.gatingIds(upgraded).filter((id) => !gatedBefore.includes(id)));
     this.flagStrandedPrerequisites(upgraded, before, plan.stages, now);
     this.deps.mirror.pushSoon(upgraded.id);
     return tickets.get(upgraded.id)!;
@@ -192,8 +198,8 @@ export class VersionUpgrade {
    * already reached in its old Version is stamped met, as the next Tick would have. One whose Stage this upgrade
    * removes Flags its waiting Ticket if that is Gated on it now: it cannot be met by reaching that Stage. One not at
    * its gate yet is Flagged when it gets there (LASSO-266). Only the upgrade that removes the Stage Flags, so a later
-   * upgrade to another Version without it does not Flag again. A Ticket already Flagged is left as it is; clearing
-   * that Flag raises this one if it was for something else (`Progress.stillGated`).
+   * upgrade to another Version without it does not Flag again. A Ticket already Flagged for a missing Stage has this
+   * one added to its detail; clearing any other Flag raises this one (`Progress.stillGated`).
    */
   private flagStrandedPrerequisites(upgraded: TicketRow, before: Reached | null, stages: string[], now: string): void {
     const { tickets, prerequisites, progress, log } = this.deps;
@@ -204,10 +210,12 @@ export class VersionUpgrade {
       }
       if (row.stage === null || stages.includes(row.stage) || !before?.stages.includes(row.stage)) continue;
       const waiting = tickets.get(row.ticket);
-      if (!waiting || waiting.flagged_at || !progress.gatedBy(waiting, upgraded.id)) continue;
-      progress
-        .flag(waiting.id, STAGE_MISSING_REASON, stageMissingDetail(upgraded, row.stage))
-        .catch((error: unknown) => log.error("upgrade.flag_failed", { ticket: waiting.id, error: error instanceof Error ? error.message : String(error) }));
+      if (!waiting) continue;
+      try {
+        progress.flagUnmeetable(waiting, [upgraded.id]);
+      } catch (error) {
+        log.error("upgrade.flag_failed", { ticket: waiting.id, error: error instanceof Error ? error.message : String(error) });
+      }
     }
   }
 }

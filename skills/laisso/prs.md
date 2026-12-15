@@ -93,7 +93,7 @@ matches nothing, an Abandoned one, one that would make a cycle, and a Stage
 the other Ticket's Pipeline Version does not have (the error lists its
 Stages).
 
-To let earlier Stages run and hold only a later one, end the entry with
+To let earlier Stages run and gate only a later one, end the entry with
 `@gates:<stage>`, a Stage of the new Ticket's own Pipeline:
 
 ```sh
@@ -131,7 +131,8 @@ upgraded to a Pipeline Version without that Stage.
 If the other Ticket is upgraded to a Pipeline Version without the named Stage
 before the Prerequisite is met, the waiting Ticket is Flagged
 `prerequisite.stage_missing` in the same way. The Gate passes over
-it while Flagged. Retry (shown as Clear Flag) clears the Flag and leaves it
+it while Flagged; if a second Prerequisite loses its Stage meanwhile, the
+Flag's detail names both. Retry (shown as Clear Flag) clears the Flag and leaves it
 Gated: it then opens when the other Ticket is done, or is upgraded to a
 Version that has the Stage again and reaches it. Otherwise Abandon it. A
 later upgrade to another Version that also lacks the Stage does not Flag it

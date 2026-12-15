@@ -98,7 +98,7 @@ export class Watch {
   /**
    * Why the Stage has Watched too long, or null. Only a Stage that sets `budget.wallTime` has a limit; the Ticket's
    * wall-time override (Extend) raises it. The clock runs from arrival, or from the last cleared Flag, as a Retry
-   * starts a Session's wall time afresh.
+   * starts a Session's wall time afresh, or from when its gate opened: time spent Gated is not Watching.
    */
   private overTime(ticket: TicketRow, stage: WaitStage, arrivedAt: string, now: number): string | null {
     if (!stage.budget.wallTime) return null;

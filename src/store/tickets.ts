@@ -23,6 +23,7 @@ export interface TicketRow {
   flagged_at: string | null;
   flag_reason: string | null;
   flag_detail: string | null;
+  /** When its last Flag was cleared or its gate last opened, whichever is later: a wait Stage's time limit counts from here. */
   unflagged_at: string | null;
   /** Set while the Ticket waits at a Stage for the Start trigger (the previous Stage said advance: false). */
   holding_since: string | null;
