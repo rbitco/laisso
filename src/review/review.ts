@@ -99,7 +99,7 @@ export class Review {
     return this.work.run([...rows.keys()], async (id) => {
       // Read afresh: the Ticket may have moved while an earlier Ticket's read held its turn.
       const ticket = this.deps.tickets.get(id) ?? rows.get(id)!;
-      // A Gated Ticket's repeating first Stage has not started: nothing is read until the Prerequisites are met.
+      // A Gated Ticket's repeating Stage has not started: nothing is read until the Prerequisites are met.
       if (ticket.state !== "active" || this.deps.progress.gated(ticket)) return [];
       const current = this.deps.progress.current(ticket);
       if ("problem" in current || current.stage.kind !== "runner" || !current.stage.repeat) return [];

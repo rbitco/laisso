@@ -166,7 +166,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   const retarget = new Retarget({ tickets, sessions, visits, log, checkRunning: (ticket) => checks.running(ticket) });
   const busy = (ticket: string) => retarget.busy(ticket);
   const watch = new Watch({ tickets, visits, progress, checks, log, late, busy });
-  const gate = new Gate({ tickets, prerequisites, links, visits, versions, pipelinesDir: home.pipelinesDir, progress, log, late });
+  const gate = new Gate({ tickets, prerequisites, progress, log, late });
   const terminal = new Terminal({ config, home, sessions, visits, links, log, routeCounts: (ticket, stage) => budgets.routes(ticket, stage), flag: (ticket, reason, detail) => progress.flag(ticket, reason, detail), busy });
   const queue = new Queue({ home, tickets, sessions, progress, log, cap: config.concurrency });
   const runs = new Runs({ config, home, tickets, links, sessions, visits, log, progress, budgets, queue, review, checks, stdoutWritten: (ticket, session) => changes.emit({ kind: "stdout", ticket, session }), ended: () => tick.kick("session-end"), busy });
@@ -202,7 +202,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     example: `pr_lists:\n${prListsBlock("").trimEnd().replace(/^/gm, "  ")}\n`,
   });
   // One tick: the PR Lists, which only start their fetches (a Tick never waits on a PR search), then the Gate, which
-  // opens Gated Tickets whose Prerequisites are now met so their first Stage can start below, then owed mirror
+  // opens Gated Tickets whose Prerequisites are now met so their Stage can start below, then owed mirror
   // pushes, then action Stages, then the PR poll (a Round it makes due starts below), then wait Stages' checks, then
   // headless starts, then the retention sweep. The mirror, PR poll, wait checks and sweep each handle every Ticket on its
   // own: one whose gh, git or Action outlasts the tick's patience finishes in the background and is skipped until it

@@ -84,11 +84,11 @@ function renderDetail(t: TicketDetail): string {
   return lines.join("\n");
 }
 
-/** The Ticket's Prerequisites, one line each with its threshold and whether it is met; nothing when it has none. */
+/** The Ticket's Prerequisites, one line each with its threshold, whether it is met, and the Stage it gates; nothing when it has none. */
 function prerequisiteBlock(t: TicketDetail): string[] {
   if (!t.prerequisites?.length) return [];
   const met = (p: TicketDetail["prerequisites"][number]) => (p.metAt ? `met ${p.metAt}` : p.state === "abandoned" ? "waiting; Abandoned" : "waiting");
-  return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.thresholdLabel.padEnd(6)}  ${met(p)}`)];
+  return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.thresholdLabel.padEnd(6)}  ${met(p)}${p.gates ? `  gates ${p.gates}` : ""}`)];
 }
 
 /** The Ticket's PRs, one line each with its role and URL, Owned first; one line saying none when it has none. */

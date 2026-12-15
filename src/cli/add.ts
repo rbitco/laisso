@@ -14,7 +14,7 @@ export interface AddOptions {
   prs?: string[];
   /** The Target Branch; omitted, the repo's default branch. */
   target?: string;
-  /** Prerequisites: `<ticket>`, `<ticket>@merged` or `<ticket>@done`; the first Stage waits until each is met. */
+  /** Prerequisites: `<ticket>`, `<ticket>@merged`, `<ticket>@done` or `<ticket>@stage:<name>`; the first Stage, or the one a trailing `@gates:<stage>` names, waits until each is met. */
   after?: string[];
 }
 

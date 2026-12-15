@@ -192,10 +192,10 @@ export function ConfirmIntake({ detected, onCancel, onAdded }: { detected: Detec
             <span className="field-label">Target Branch</span>
             <input name="target" value={target} disabled={adding} placeholder="the repo's default branch" spellCheck={false} onChange={(ev) => setTarget(ev.target.value)} />
           </label>
-          {/* Prerequisites, as `laisso add --after` takes them: Tickets the first Stage waits on, split on commas or spaces. */}
+          {/* Prerequisites, as `laisso add --after` takes them: Tickets the first Stage, or the one `@gates:` names, waits on, split on commas or spaces. */}
           <label className="name-field">
             <span className="field-label">Prerequisites</span>
-            <input name="after" value={after} disabled={adding} placeholder="optional; LASSO-12, 4F3K9QZ2@done, LASSO-9@stage:review" spellCheck={false} onChange={(ev) => setAfter(ev.target.value)} />
+            <input name="after" value={after} disabled={adding} placeholder="optional; LASSO-12, 4F3K9QZ2@done, LASSO-9@stage:review@gates:implement" spellCheck={false} onChange={(ev) => setAfter(ev.target.value)} />
           </label>
         </div>
         <Picker

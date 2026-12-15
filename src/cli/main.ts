@@ -44,7 +44,8 @@ options:
   --pr <pr>        add: link a PR as Referenced (repeatable); without --repo, its repo is the Ticket's
   --target <b>     add: the Target Branch; the repo's default branch otherwise
   --after <t>      add: a Prerequisite (repeatable): <ticket>@merged (the default), <ticket>@done,
-                   or <ticket>@stage:<name> (at that Stage or past it)
+                   or <ticket>@stage:<name> (at that Stage or past it); it holds the first
+                   Stage, or the one a trailing @gates:<stage> names and every later one
   --referenced     pr link: link for context only, not as the Ticket's own work
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked

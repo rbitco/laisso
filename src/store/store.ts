@@ -369,6 +369,10 @@ const MIGRATIONS: Array<(db: DatabaseSync) => void> = [
       CREATE INDEX prerequisites_prerequisite ON prerequisites (prerequisite);
     `);
   },
+  // The Stage a Prerequisite gates (LASSO-266): one of the waiting Ticket's own Stages; null is its first.
+  (db) => {
+    db.exec(`ALTER TABLE prerequisites ADD COLUMN gates TEXT;`);
+  },
 ];
 
 /**

@@ -231,16 +231,16 @@ describe("a Ticket's page", () => {
     expect(document.querySelector('[data-role="titlebar"] .eyebrow')!.textContent).toBe("APP-A · app · app-A → release · Name");
   });
 
-  it("lists each Prerequisite with its threshold and whether it is met, and nothing without any (LASSO-263)", async () => {
-    const prereq = (id: string, over: Partial<TicketDetail["prerequisites"][number]> = {}) => ({ id, label: `APP-${id}`, title: `Ticket ${id}`, threshold: "merged" as const, stage: null, thresholdLabel: "merged", metAt: null, state: "active" as const, url: `http://x/#${id}`, ...over });
-    fakeLaisso([ticket("A", { prerequisites: [prereq("B", { metAt: T0 }), prereq("C", { threshold: "done", thresholdLabel: "done" }), prereq("D", { state: "abandoned" }), prereq("E", { threshold: "stage", stage: "review", thresholdLabel: "stage review" })] }), ticket("B")]);
+  it("lists each Prerequisite with its threshold, the Stage it gates and whether it is met, and nothing without any (LASSO-263, LASSO-266)", async () => {
+    const prereq = (id: string, over: Partial<TicketDetail["prerequisites"][number]> = {}) => ({ id, label: `APP-${id}`, title: `Ticket ${id}`, threshold: "merged" as const, stage: null, thresholdLabel: "merged", gates: "work", metAt: null, state: "active" as const, url: `http://x/#${id}`, ...over });
+    fakeLaisso([ticket("A", { prerequisites: [prereq("B", { metAt: T0 }), prereq("C", { threshold: "done", thresholdLabel: "done" }), prereq("D", { state: "abandoned" }), prereq("E", { threshold: "stage", stage: "review", thresholdLabel: "stage review", gates: "implement" })] }), ticket("B")]);
     await showPage("A");
     const rows = [...document.querySelectorAll<HTMLElement>('[data-role="prerequisite"]')];
     expect(rows.map((r) => [r.querySelector(".role")!.textContent, r.querySelector("a")!.textContent, r.dataset.met])).toEqual([
-      ["after merged", "APP-B", "yes"],
-      ["after done", "APP-C", "no"],
-      ["after merged", "APP-D", "no"],
-      ["after stage review", "APP-E", "no"],
+      ["after merged, gates work", "APP-B", "yes"],
+      ["after done, gates work", "APP-C", "no"],
+      ["after merged, gates work", "APP-D", "no"],
+      ["after stage review, gates implement", "APP-E", "no"],
     ]);
     expect(rows[0]!.querySelector(".state")!.textContent).toMatch(/^met /);
     expect(rows[1]!.querySelector(".state")!.textContent).toBe("waiting");
