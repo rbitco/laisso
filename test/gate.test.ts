@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { readdirSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { existsSync, readdirSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { startLaissoWithRepos, runCli, waitFor, type Laisso, type TrackerReply } from "./harness.ts";
+import { startLaissoWithRepos, runCli, waitFor, type Laisso, type LaissoConfig, type TrackerReply } from "./harness.ts";
 import type { IntakeResult, TicketDetail, TicketView } from "../src/api/views.ts";
 import type { TickChange } from "../src/server/tick.ts";
 
@@ -664,5 +665,346 @@ describe("a Prerequisite that is Abandoned", () => {
     const still = await detailOf(laisso, b.id);
     expect(still.flag?.reason).toBe("prerequisite.abandoned");
     expect(still.prerequisites).toMatchObject([{ id: a.id, metAt: null, state: "abandoned" }]);
+  });
+});
+
+// A Prerequisite that gates a Stage past the first (LASSO-266): earlier Stages run, and the Ticket is Gated on arrival.
+describe("a Prerequisite that gates a later Stage", () => {
+  // plan is human so a test leaves it by Mark done; it may Route to implement, or past it to ship.
+  const LATER = `stages:
+  - name: plan
+    human: true
+    prompt: Plan.
+    routes:
+      build: { to: implement }
+      jump: { to: ship }
+  - name: implement
+    prompt: Do the work.
+    artifact: commits-on-branch
+    routes:
+      back: { to: plan }
+  - name: ship
+    human: true
+    prompt: Ship.
+`;
+  const without = (stage: string, yaml: string) => yaml.replace(new RegExp(`  - name: ${stage}\\n(?:    .*\\n)*`), "");
+  const start = async (pipelines: Record<string, string> = {}, config: LaissoConfig = {}) => {
+    const started = await startLaissoWithRepos({ app: { pipeline: "solo" } }, { concurrency: 2, ...config }, { solo: HUMAN, staged: STAGED, later: LATER, ...pipelines });
+    running.push(started.laisso);
+    await started.laisso.runner.script({ hang: true });
+    return { laisso: started.laisso, app: started.repos.app! };
+  };
+  const edit = (laisso: Laisso, name: string, yaml: string) => writeFile(path.join(laisso.home, "pipelines", `${name}.yaml`), yaml);
+  const notices = async (laisso: Laisso, title: string) => (await laisso.notifications()).filter((n) => n.title === title).map((n) => n.body);
+  const noticed = (laisso: Laisso, title: string, body: string) => waitFor(async () => ((await notices(laisso, title)).includes(body) ? true : null), `the notice "${body}"`);
+  /** Nothing has run or been asked of a human at a Ticket Gated on arrival. */
+  const expectGated = async (laisso: Laisso, id: string, stage: string, why: string) => {
+    await checkNow(laisso);
+    const t = await detailOf(laisso, id);
+    expect(t.stage.name).toBe(stage);
+    expect(t.display).toEqual({ state: "gated", label: "Gated", why: `waits on ${why}` });
+    expect(t.flag).toBeNull();
+    expect(t.send).toBeNull();
+    expect(t.triggers.map((x) => x.action)).toEqual(["abandon"]);
+    expect(t.sessions.filter((s) => s.stage === stage)).toEqual([]);
+    return t;
+  };
+
+  it("runs the Stages before it, is Gated on arrival, then starts on the Tick after it is met, on a refreshed branch", async () => {
+    const { laisso, app } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`]);
+    expect(b.display.state).toBe("needs_you");
+    await noticed(laisso, "Later", "plan needs you");
+    const planning = await detailOf(laisso, b.id);
+    expect(planning.prerequisites).toMatchObject([{ id: a.id, threshold: "done", thresholdLabel: "done", gates: "implement", metAt: null }]);
+    expect(planning.send).not.toBeNull();
+    expect((await runCli(["status", b.id], laisso)).stdout).toMatch(new RegExp(`${short(a.id)}\\s+done\\s+waiting\\s+gates implement`));
+
+    await pull(laisso, b.id, "done");
+    await expectGated(laisso, b.id, "implement", `${short(a.id)} (done)`);
+    expect(await refused(laisso, `/api/tickets/${b.id}/skip`, {})).toBe(`Ticket ${short(b.id)} is Gated: waits on ${short(a.id)} (done)`);
+
+    await writeFile(path.join(app.path, "base.txt"), "moved\n");
+    app.git(["add", "."]);
+    app.git(["commit", "-q", "-m", "base moves"]);
+    app.git(["push", "-q", "origin", "main"]);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    const open = await detailOf(laisso, b.id);
+    expect(open.display.state).toBe("running");
+    expect(open.prerequisites[0]!.metAt).toBeTruthy();
+    expect(app.git(["rev-parse", "HEAD"], b.worktree)).toBe(app.git(["rev-parse", "HEAD"]));
+  });
+
+  it("gates the first Stage when it names none, and says so", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [short(a.id)]);
+    expect(b.display.state).toBe("gated");
+    expect((await detailOf(laisso, b.id)).prerequisites[0]!.gates).toBe("plan");
+  });
+
+  it("holds a human Stage, with one notice, sent when the gate opens", async () => {
+    const { laisso } = await start({ later: "stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n  - name: build\n    human: true\n    prompt: Build.\n" });
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:build`]);
+    await pull(laisso, b.id, "done");
+    await expectGated(laisso, b.id, "build", `${short(a.id)} (done)`);
+    expect(await notices(laisso, "Later")).not.toContain("build needs you");
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    await noticed(laisso, "Later", "build needs you");
+    await checkNow(laisso);
+    expect((await notices(laisso, "Later")).filter((n) => n === "build needs you")).toHaveLength(1);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("needs_you");
+  });
+
+  for (const [kind, stage] of [["an action", "  - action: mark\n    name: gated\n"], ["a wait", "  - name: gated\n    wait: action mark\n"]] as const) {
+    it(`holds ${kind} Stage: its Action does not run until the gate opens`, async () => {
+      const ran = path.join(await mkdtemp(path.join(tmpdir(), "laisso-gate-")), "ran");
+      const { laisso } = await start(
+        { later: `stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n${stage}  - name: ship\n    human: true\n    prompt: Ship.\n` },
+        { actions: { mark: { run: `touch '${ran}'` } } },
+      );
+      const a = await admit(laisso, "Prereq", "solo");
+      const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:gated`]);
+      await pull(laisso, b.id, "done");
+      await expectGated(laisso, b.id, "gated", `${short(a.id)} (done)`);
+      expect(existsSync(ran)).toBe(false);
+      await pull(laisso, a.id, "done");
+      await waitFor(async () => {
+        await checkNow(laisso);
+        return (await detailOf(laisso, b.id)).stage.name === "ship" ? true : null;
+      }, "the gated Stage to finish");
+      expect(existsSync(ran)).toBe(true);
+      await rm(path.dirname(ran), { recursive: true, force: true });
+    });
+  }
+
+  it("is Gated on arrival by a Route, and by a Route that jumps past the Stage", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Routed", "later", [`${short(a.id)}@done@gates:implement`]);
+    const c = await admit(laisso, "Jumped", "later", [`${short(a.id)}@done@gates:implement`]);
+    await pull(laisso, b.id, "done", { route: "build" });
+    await pull(laisso, c.id, "done", { route: "jump" });
+    await expectGated(laisso, b.id, "implement", `${short(a.id)} (done)`);
+    await expectGated(laisso, c.id, "ship", `${short(a.id)} (done)`);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("running");
+    expect((await detailOf(laisso, c.id)).display.state).toBe("needs_you");
+    await noticed(laisso, "Jumped", "ship needs you: Route jump from plan");
+  });
+
+  it("stamps one met before the Ticket gets there, and is never Gated, whatever the other Ticket does after", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:implement`]);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    const planning = await detailOf(laisso, b.id);
+    expect(planning.prerequisites[0]!.metAt).toBeTruthy();
+    expect(planning.stage.name).toBe("plan");
+    expect(laisso.stdout()).not.toContain("gate.opened");
+    await pull(laisso, a.id, "done", { route: "back" });
+    await pull(laisso, b.id, "done");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("running");
+  });
+
+  it("stays met when the other Ticket opens another PR after its first merged", async () => {
+    const { laisso, app } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@gates:implement`]);
+    app.git(["remote", "set-url", "origin", "https://github.com/owner/app.git"]);
+    await linkPr(laisso, a.id, "MERGED");
+    await checkNow(laisso);
+    const met = (await detailOf(laisso, b.id)).prerequisites[0]!.metAt;
+    expect(met).toBeTruthy();
+    await linkPr(laisso, a.id, "OPEN");
+    app.git(["remote", "set-url", "origin", app.origin]);
+    await pull(laisso, b.id, "done");
+    await checkNow(laisso);
+    const after = await detailOf(laisso, b.id);
+    expect(after.display.state).toBe("running");
+    expect(after.prerequisites[0]!.metAt).toBe(met);
+  });
+
+  it("opens the gates of two Prerequisites on different Stages one at a time", async () => {
+    const { laisso } = await start({ later: "stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n  - name: build\n    human: true\n    prompt: Build.\n  - name: ship\n    human: true\n    prompt: Ship.\n" });
+    const a = await admit(laisso, "First", "solo");
+    const c = await admit(laisso, "Second", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:build`, `${short(c.id)}@done@gates:ship`]);
+    await pull(laisso, b.id, "done");
+    await expectGated(laisso, b.id, "build", `${short(a.id)} (done)`);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("needs_you");
+    await pull(laisso, b.id, "done");
+    await expectGated(laisso, b.id, "ship", `${short(c.id)} (done)`);
+    await pull(laisso, c.id, "done");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("needs_you");
+  });
+
+  it("shows Holding, not Gated, until Start, which makes it Gated; the Stage then begins by itself once met", async () => {
+    const { laisso } = await start({ later: LATER.replace("    prompt: Plan.\n", "    prompt: Plan.\n    advance: false\n") });
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`]);
+    await pull(laisso, b.id, "done");
+    const holding = await detailOf(laisso, b.id);
+    expect(holding.display.state).toBe("holding");
+    expect(holding.triggers.map((t) => t.action)).toContain("start");
+    expect((await pull(laisso, b.id, "start")).display.state).toBe("gated");
+    await expectGated(laisso, b.id, "implement", `${short(a.id)} (done)`);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).display.state).toBe("running");
+  });
+
+  it("is Gated again on return after a send back from a Flag, the earlier Stage free to run", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Gone", "solo");
+    const c = await admit(laisso, "Prereq", "solo");
+    // implement waits on one that gets Abandoned; ship on one that stays unmet.
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`, `${short(c.id)}@done@gates:ship`]);
+    await pull(laisso, b.id, "done", { route: "jump" });
+    await expectGated(laisso, b.id, "ship", `${short(a.id)} (done), ${short(c.id)} (done)`);
+    await pull(laisso, a.id, "abandon");
+    expect((await detailOf(laisso, b.id)).flag?.reason).toBe("prerequisite.abandoned");
+    const sent = await pull(laisso, b.id, "send", { stage: "plan" });
+    expect(sent.display.state).toBe("needs_you");
+    expect(sent.prerequisites.map((p) => p.id)).toEqual([c.id]);
+    await pull(laisso, b.id, "done", { route: "jump" });
+    await expectGated(laisso, b.id, "ship", `${short(c.id)} (done)`);
+  });
+
+  it("runs the earlier Stage when a Route takes it back before the gate, and is Gated on return", async () => {
+    const { laisso } = await start({ later: "stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n  - name: check\n    human: true\n    prompt: Check.\n    routes:\n      back: { to: plan }\n  - name: build\n    human: true\n    prompt: Build.\n" });
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:build`]);
+    await pull(laisso, b.id, "done");
+    expect((await pull(laisso, b.id, "done", { route: "back" })).display.state).toBe("needs_you");
+    await pull(laisso, b.id, "done");
+    await pull(laisso, b.id, "done");
+    await expectGated(laisso, b.id, "build", `${short(a.id)} (done)`);
+  });
+
+  it("Flags an Abandoned Prerequisite on arrival, once, not before; Retry waives it and starts the Stage", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@gates:implement`]);
+    await pull(laisso, a.id, "abandon");
+    await checkNow(laisso);
+    const planning = await detailOf(laisso, b.id);
+    expect(planning.flag).toBeNull();
+    expect(planning.display.state).toBe("needs_you");
+    const arrived = await pull(laisso, b.id, "done");
+    expect(arrived.flag).toMatchObject({ reason: "prerequisite.abandoned", detail: `${short(a.id)} was Abandoned` });
+    const body = `prerequisite.abandoned: ${short(a.id)} was Abandoned`;
+    await noticed(laisso, "Later", body);
+    await checkNow(laisso);
+    expect((await notices(laisso, "Later")).filter((n) => n === body)).toHaveLength(1);
+    const retried = await pull(laisso, b.id, "retry");
+    expect(retried.flag).toBeNull();
+    expect(retried.prerequisites).toEqual([]);
+    expect(retried.sessions.map((s) => s.stage)).toContain("implement");
+  });
+
+  it("keeps an Abandoned Prerequisite of a later Stage when an unrelated Flag is cleared before it", async () => {
+    // A check that breaks Flags the wait Stage: nothing to do with the Prerequisite.
+    const { laisso } = await start(
+      { later: "stages:\n  - name: ci\n    wait: action broken\n  - name: implement\n    prompt: Do the work.\n" },
+      { actions: { broken: { run: "exit 3" } } },
+    );
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@gates:implement`]);
+    await pull(laisso, a.id, "abandon");
+    await waitFor(async () => {
+      await checkNow(laisso);
+      return (await detailOf(laisso, b.id)).flag;
+    }, "the unrelated Flag");
+    expect((await detailOf(laisso, b.id)).flag!.reason).not.toBe("prerequisite.abandoned");
+    const skipped = await pull(laisso, b.id, "skip");
+    expect(skipped.stage.name).toBe("implement");
+    expect(skipped.prerequisites.map((p) => p.id)).toEqual([a.id]);
+    expect(skipped.flag?.reason).toBe("prerequisite.abandoned");
+  });
+
+  it("stamps, not Flags, a Stage the other Ticket reached before it was Abandoned", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:implement`]);
+    await pull(laisso, a.id, "done");
+    await pull(laisso, a.id, "abandon");
+    expect((await detailOf(laisso, b.id)).prerequisites[0]!.metAt).toBeTruthy();
+    expect((await pull(laisso, b.id, "done")).flag).toBeNull();
+  });
+
+  it("Flags on arrival when the other Ticket was upgraded without the Stage waited for, not before", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "staged");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:implement`]);
+    await edit(laisso, "staged", without("review", STAGED));
+    const upgraded = await pull(laisso, a.id, "upgrade");
+    expect((await detailOf(laisso, b.id)).flag).toBeNull();
+    const arrived = await pull(laisso, b.id, "done");
+    expect(arrived.flag).toMatchObject({ reason: "prerequisite.stage_missing", detail: `${short(a.id)} was upgraded to staged v${upgraded.pipelineVersion}, which has no Stage review` });
+    const cleared = await pull(laisso, b.id, "retry");
+    expect(cleared.display.state).toBe("gated");
+    expect(cleared.sessions.filter((s) => s.stage === "implement")).toEqual([]);
+  });
+
+  it("refuses its own upgrade to a Version without the gated Stage while unmet, and allows it once met", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`]);
+    await edit(laisso, "later", without("implement", LATER).replace("      build: { to: implement }\n", ""));
+    const why = `${short(a.id)} is an unmet Prerequisite that gates implement, which later v2 does not have; upgrade once it is met`;
+    expect((await laisso.api<{ unavailable: string | null }>(`/api/tickets/${b.id}/upgrade`)).unavailable).toBe(why);
+    expect(await refused(laisso, `/api/tickets/${b.id}/upgrade`, {})).toBe(why);
+    await pull(laisso, a.id, "done");
+    await checkNow(laisso);
+    expect((await pull(laisso, b.id, "upgrade")).pipelineVersion).toBe(2);
+  });
+
+  it("may land anywhere on its own upgrade: free before the gated Stage, Gated at it or past it", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`]);
+    await edit(laisso, "later", LATER.replace("prompt: Plan.", "prompt: Plan well."));
+    expect((await pull(laisso, b.id, "upgrade", { stage: "ship" })).display.state).toBe("gated");
+    await edit(laisso, "later", LATER.replace("prompt: Plan.", "prompt: Plan better."));
+    expect((await pull(laisso, b.id, "upgrade", { stage: "plan" })).display.state).toBe("needs_you");
+    expect(await notices(laisso, "Later")).not.toContain("ship needs you");
+  });
+
+  it("opens when its own upgrade moves the Stage it stays on before the gated one", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:implement`]);
+    await pull(laisso, b.id, "done", { route: "jump" });
+    await expectGated(laisso, b.id, "ship", `${short(a.id)} (done)`);
+    const ship = "  - name: ship\n    human: true\n    prompt: Ship.\n";
+    await edit(laisso, "later", LATER.replace(ship, "").replace("  - name: implement\n", `${ship}  - name: implement\n`));
+    const upgraded = await pull(laisso, b.id, "upgrade");
+    expect(upgraded.stage.name).toBe("ship");
+    expect(upgraded.display.state).toBe("needs_you");
+    await noticed(laisso, "Later", "ship needs you: Route jump from plan");
+  });
+
+  it("is refused at Intake for a Stage this Ticket's Pipeline lacks, leaving nothing behind", async () => {
+    const { laisso } = await start();
+    const a = await admit(laisso, "Prereq", "solo");
+    const after = [`${short(a.id)}@done@gates:qa`];
+    expect(await refused(laisso, "/api/tickets", { input: "New", repo: "app", pipeline: "later", after })).toBe(
+      `--after ${after[0]}: Pipeline later has no Stage qa to gate; it has plan, implement, ship`,
+    );
+    expect((await laisso.api<TicketView[]>("/api/tickets")).map((t) => t.title)).toEqual(["Prereq"]);
+    expect(readdirSync(path.join(laisso.home, "tickets"))).toEqual([a.id]);
+    const detected = await laisso.api<{ notes: string[] }>("/api/intake/detect", { method: "POST", body: JSON.stringify({ input: "New", repo: "app", after: [`${short(a.id)}@gates:implement`] }) });
+    expect(detected.notes).toContain(`after ${short(a.id)} (merged): not met yet; implement waits for it`);
   });
 });
