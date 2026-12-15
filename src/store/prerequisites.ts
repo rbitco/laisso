@@ -30,9 +30,9 @@ export interface PrerequisiteWithTicket extends PrerequisiteRow {
 export type NewPrerequisite = Pick<PrerequisiteRow, "prerequisite" | "threshold" | "stage" | "gates" | "met_at">;
 
 /**
- * A Ticket's Prerequisites (LASSO-263). Whether an unmet one gates
- * the Ticket now depends on its Pipeline, which `Progress.gated` reads. `meet` stamps a row once; nothing
- * clears it, so a met Prerequisite never re-gates. `remove` deletes one outright.
+ * A Ticket's Prerequisites (LASSO-263). Whether an unmet one gates the Ticket now depends on its Pipeline, which
+ * `Progress.gated` reads. `meet` stamps a row once; nothing clears it, so a met Prerequisite never re-gates. `remove`
+ * deletes one outright.
  */
 export class Prerequisites {
   private db: DatabaseSync;

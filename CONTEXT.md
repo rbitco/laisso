@@ -119,9 +119,11 @@ The displayed state of a Ticket that has arrived at a Stage a Prerequisite
 not yet met gates. Before that Stage it runs as any Ticket does, and one
 holding for Start shows Holding until Start. It holds no slot and needs no
 human; Laisso rechecks each Tick and starts the Stage once every
-Prerequisite on it is met. A Gated Ticket can also be Flagged, when an
-upgrade of the other Ticket removes the Stage a Prerequisite names; the Tick
-passes it over until a human clears the Flag, and it stays Gated after.
+Prerequisite on it is met. A Gated Ticket can also be Flagged, when a
+Prerequisite is Abandoned or an upgrade of the other Ticket removes the Stage
+it names; the Tick passes it over until a human clears the Flag. Clearing it
+waives an Abandoned Prerequisite; the Ticket stays Gated on any other not
+yet met.
 _Avoid_: blocked, waiting, pending, held
 
 **Ledger**:

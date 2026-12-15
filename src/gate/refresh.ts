@@ -8,8 +8,8 @@ export type Refresh = (ticket: TicketRow) => Promise<"refreshed" | "kept">;
 const gitRefresh: Refresh = (t) => new Git(t.worktree).refreshUntouched(t.target_branch);
 
 /**
- * Bring a Ticket's untouched branch up to its base's tip before its first Stage starts, as a gate opens. A branch
- * with work, or a git that fails, is left as it is; either way the outcome is logged.
+ * Bring a Ticket's untouched branch up to its base's tip before the gated Stage starts, as a gate opens. A
+ * branch with work, or a git that fails, is left as it is; either way the outcome is logged.
  */
 export async function refreshBranch(ticket: TicketRow, log: Logger, refresh: Refresh = gitRefresh): Promise<void> {
   try {

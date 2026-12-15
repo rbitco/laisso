@@ -112,11 +112,12 @@ every other Trigger answers `Ticket X is Gated: waits on ...`. `laisso status
 <ticket>` lists each Prerequisite under `after:` as met or waiting, with the
 Stage it gates. Laisso rechecks every Tick and starts the Stage once all that
 gate it are met; a met Prerequisite stays met. If the branch has no commits
-of its own yet, it is reset to the fresh tip of its base first.
+of its own yet and its worktree is clean, it is reset to the fresh tip of its
+base first.
 
-A branch that already has commits, as when an earlier Stage made some, is
-left as it is, and so is one whose Prerequisite was met before the Ticket
-got to the gated Stage. An agent in that Stage that needs the other Ticket's
+A branch that already has commits, or a worktree with uncommitted or untracked
+files, as when an earlier Stage left some, is left as it is, and so is one
+whose Prerequisite was met before the Ticket got to the gated Stage. An agent in that Stage that needs the other Ticket's
 work fetches and merges `$LAISSO_BASE` itself.
 
 If a Prerequisite is Abandoned before it is met, the Ticket is Flagged
