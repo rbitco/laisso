@@ -89,6 +89,8 @@ export interface ProgressDeps {
  */
 export class Progress {
   private deps: ProgressDeps;
+  /** The branch refreshes under way, by Ticket id. */
+  private refreshes = new Map<string, Promise<void>>();
 
   constructor(deps: ProgressDeps) {
     this.deps = deps;
@@ -179,12 +181,14 @@ export class Progress {
   /**
    * Stamp Prerequisites found met. When that leaves nothing gating a Gated Ticket, the gate opens: its untouched
    * branch is brought up to its base first, so no Session starts on the stale base while git runs, then the Stage is
-   * entered. Returns the Stage opened (null when its Pipeline cannot be read), or null when no gate opened.
+   * entered. Returns the Stage opened (null when its Pipeline cannot be read), or null when no gate opened. The Tick
+   * and an upgrade of the other Ticket may both call this at once: the first to stamp opens the gate, the other finds
+   * it open and returns null. A Flagged Ticket's branch is refreshed too, but its Stage waits for the Flag to clear.
    */
   async meet(ticketId: string, met: PrerequisiteRow[], now: () => string = () => new Date().toISOString()): Promise<{ stage: Stage | null } | null> {
     const ids = new Set(met.map((row) => row.prerequisite));
     const ticket = this.deps.tickets.get(ticketId)!;
-    if (!ticket.flagged_at && this.gated(ticket) && this.gating(ticket).every((row) => ids.has(row.prerequisite))) await refreshBranch(ticket, this.deps.log, this.deps.refresh);
+    if (this.gated(ticket) && this.gating(ticket).every((row) => ids.has(row.prerequisite))) await this.refreshed(ticket);
     // Re-read: the refresh awaited, and the Ticket may have been Abandoned, Flagged, upgraded or opened meanwhile.
     const fresh = this.deps.tickets.get(ticketId)!;
     const shut = this.gated(fresh);
@@ -198,6 +202,29 @@ export class Progress {
     // A wait Stage's time limit counts from here, not from when the Ticket arrived at the shut gate.
     this.entered(this.deps.tickets.update(ticketId, { unflagged_at: now() }), current.stage);
     return { stage: current.stage };
+  }
+
+  /**
+   * Meet the unmet `stage` Prerequisites on this Ticket that it has already reached, as the next Tick would, opening
+   * the gates that leaves open. An upgrade calls this first, while the Ticket's Version still has the Stage order they
+   * count by. Repeats until none is left, since the Ticket may reach another Stage during a refresh: on return, and
+   * until the caller next awaits, every one still unmet is not reached.
+   */
+  async meetReached(prerequisite: string): Promise<void> {
+    for (;;) {
+      const reached = this.deps.prerequisites.waitingOnStage(prerequisite).filter((row) => this.prerequisiteMet(row));
+      if (!reached.length) return;
+      await Promise.all(reached.map((row) => this.meet(row.ticket, [row])));
+    }
+  }
+
+  /** Bring the Ticket's untouched branch up to its base. Callers that overlap share one refresh, so none goes on while git still runs. */
+  private refreshed(ticket: TicketRow): Promise<void> {
+    const under = this.refreshes.get(ticket.id);
+    if (under) return under;
+    const refresh = refreshBranch(ticket, this.deps.log, this.deps.refresh).finally(() => this.refreshes.delete(ticket.id));
+    this.refreshes.set(ticket.id, refresh);
+    return refresh;
   }
 
   /** What a Gated Ticket waits on at its Stage: `LASSO-12 (merged), 4F3K9QZ2 (done)`, with any that was Abandoned named. */
@@ -714,7 +741,7 @@ export class Progress {
     const still = this.gating(ticket).some((row) => !gone.has(row.prerequisite));
     let fresh = ticket;
     if (!still) {
-      await refreshBranch(ticket, this.deps.log, this.deps.refresh);
+      await this.refreshed(ticket);
       fresh = this.unchanged(ticket);
     }
     for (const abandoned of this.abandonedPrerequisites(fresh)) {

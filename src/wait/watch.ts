@@ -79,10 +79,11 @@ export class Watch {
       return { ticket: ticket.id, summary: `Flagged: ${over}` };
     }
     const verdict = await checks.probe(ticket, stage.name)(actionArtifact(stage.wait)!, stage.waitWith);
-    // The check took a while: a human may have sent the Ticket on, skipped, Flagged or Abandoned it meanwhile. Its
-    // result stays on the Visit it ran for, and nothing moves on the Visit that replaced it.
+    // The check took a while: a human may have sent the Ticket on, skipped, Flagged or Abandoned it meanwhile, or
+    // upgraded it to a Version that gates this Stage. Its result stays on the Visit it ran for, and nothing moves on
+    // the Visit that replaced it.
     const fresh = tickets.get(ticket.id);
-    if (!fresh || fresh.state !== "active" || fresh.flagged_at || fresh.holding_since || visits.current(ticket.id)?.id !== visit.id) return null;
+    if (!fresh || fresh.state !== "active" || fresh.flagged_at || fresh.holding_since || progress.gated(fresh) || visits.current(ticket.id)?.id !== visit.id) return null;
     if (verdict.present) {
       await progress.advance(fresh);
       return { ticket: ticket.id, summary: `${stage.wait} met; ${stage.name} finished` };

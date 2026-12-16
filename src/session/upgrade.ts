@@ -7,7 +7,7 @@ import type { Sessions } from "../store/sessions.ts";
 import type { ChosenBy, Visits } from "../store/visits.ts";
 import type { Mirror } from "../tracker/mirror.ts";
 import { loadPipeline, pipelineFile, type Pipeline } from "../pipeline/load.ts";
-import { gatingAt, isMet, reachedOf, type Reached } from "../intake/prerequisites.ts";
+import { gatingAt } from "../intake/prerequisites.ts";
 import { isPrerequisiteFlag, TriggerError, unflagPatch, type Progress } from "./progress.ts";
 
 /** A pending or held Route pick an upgrade affects: it follows its Route's new `to:`, or is dropped when the Route or its target is gone. */
@@ -134,11 +134,18 @@ export class VersionUpgrade {
    * Upgrade the Ticket. `stage` picks the landing; left out, or naming its own Stage, the Visit continues there, which
    * needs the new Version to have that Stage. A pick the upgrade drops needs `drop: true`, the human having seen the
    * warning. A new landing clears a Flag and a hold, as a send does, and ends terminal Sessions on the Stage left. A
-   * Ticket Gated at its first Stage may only land on the new Version's first Stage; one Gated at a Stage its
-   * Prerequisite names may land anywhere, and is Gated still at that Stage or past it. Still Gated, it keeps its Flag;
+   * Ticket Gated by a Prerequisite that names no Stage may only land on the new Version's first Stage; one Gated only
+   * by those that name one may land anywhere, and is Gated still at that Stage or past it. Still Gated, it keeps its Flag;
    * no longer Gated, it loses a `prerequisite.*` one even if it stays on its Stage, since its gate is gone.
+   * The Prerequisites on this Ticket that it has already reached are met first, by its old Version's Stage order.
    */
-  upgrade(ticket: TicketRow, request: UpgradeRequest): TicketRow {
+  async upgrade(ticket: TicketRow, request: UpgradeRequest): Promise<TicketRow> {
+    await this.deps.progress.meetReached(ticket.id);
+    // Re-read: opening a gate may have awaited git. Nothing from here on awaits, so no Stage is reached unseen.
+    return this.apply(this.deps.tickets.get(ticket.id)!, request);
+  }
+
+  private apply(ticket: TicketRow, request: UpgradeRequest): TicketRow {
     const { tickets, log, progress } = this.deps;
     if (request.stage !== undefined && request.stage !== null && (typeof request.stage !== "string" || !request.stage)) throw new TriggerError("stage must name a Stage of the new Version, or be left out to stay on this one");
     const plan = this.plan(ticket);
@@ -155,9 +162,7 @@ export class VersionUpgrade {
     if (gated && unmet.some((p) => p.gates === null) && (landing ?? ticket.stage) !== first) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: it must land on ${first}, the first Stage of ${ticket.pipeline} v${plan.to}`);
     const drop = stays && plan.pick?.dropped ? plan.pick : null;
     if (drop && request.drop !== true) throw new TriggerError(`${drop.dropped}; upgrading drops the ${drop.by ?? "earlier"} pick of it. Confirm with drop: true`);
-    // Where the Ticket got to in its old Version, read before the upgrade changes the Stage order a `stage` threshold counts by.
-    const old = this.deps.versions.get(ticket.pipeline, plan.from!);
-    const before = old ? reachedOf(ticket, old, this.deps.visits.forTicket(ticket.id)) : null;
+    const before = this.deps.versions.get(ticket.pipeline, plan.from!)?.stages.map((s) => s.name) ?? [];
     const version = this.deps.versions.pin(plan.pipeline);
     const now = new Date().toISOString();
     if (!stays) progress.endHumanSessions(ticket);
@@ -188,27 +193,22 @@ export class VersionUpgrade {
     // Gated throughout, it may have come under another gate, which is Flagged now if it can never open. Only a new one:
     // a human may have cleared the Flag for one that gated it before.
     else progress.flagUnmeetable(upgraded, progress.gatingIds(upgraded).filter((id) => !gatedBefore.includes(id)));
-    this.flagStrandedPrerequisites(upgraded, before, plan.stages, now);
+    this.flagStrandedPrerequisites(upgraded, before, plan.stages);
     this.deps.mirror.pushSoon(upgraded.id);
     return tickets.get(upgraded.id)!;
   }
 
   /**
-   * Settle the unmet `stage` Prerequisites on this Ticket across the upgrade. One whose threshold the Ticket had
-   * already reached in its old Version is stamped met, as the next Tick would have. One whose Stage this upgrade
-   * removes Flags its waiting Ticket if that is Gated on it now: it cannot be met by reaching that Stage. One not at
-   * its gate yet is Flagged when it gets there (LASSO-266). Only the upgrade that removes the Stage Flags, so a later
+   * An unmet `stage` Prerequisite on this Ticket whose Stage this upgrade removes Flags its waiting Ticket if that is
+   * Gated on it now: it cannot be met by reaching that Stage. Those already reached were met before the upgrade. One
+   * not at its gate yet is Flagged when it gets there (LASSO-266). Only the upgrade that removes the Stage Flags, so a later
    * upgrade to another Version without it does not Flag again. A Ticket already Flagged for a missing Stage has this
    * one added to its detail; clearing any other Flag raises this one (`Progress.stillGated`).
    */
-  private flagStrandedPrerequisites(upgraded: TicketRow, before: Reached | null, stages: string[], now: string): void {
+  private flagStrandedPrerequisites(upgraded: TicketRow, before: string[], stages: string[]): void {
     const { tickets, prerequisites, progress, log } = this.deps;
     for (const row of prerequisites.waitingOnStage(upgraded.id)) {
-      if (before && isMet(upgraded, "stage", [], row.stage, before)) {
-        if (prerequisites.meet(row.ticket, row.prerequisite, now)) log.info("gate.met", { ticket: row.ticket, prerequisite: row.prerequisite, threshold: row.threshold });
-        continue;
-      }
-      if (row.stage === null || stages.includes(row.stage) || !before?.stages.includes(row.stage)) continue;
+      if (row.stage === null || stages.includes(row.stage) || !before.includes(row.stage)) continue;
       const waiting = tickets.get(row.ticket);
       if (!waiting) continue;
       try {

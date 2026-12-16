@@ -58,8 +58,8 @@ export class Exits {
    */
   async retry(ticket: TicketRow, profile?: unknown): Promise<TicketRow> {
     const { progress, terminal, tick, runs, overrides } = this.deps;
-    // Flagged while Gated (LASSO-265): Retry only clears the Flag; the first Stage starts when the gate opens. With an
-    // Abandoned Prerequisite to waive (LASSO-267) it retries as usual, and cleared() waives it first.
+    // Flagged while Gated (LASSO-265): Retry only clears the Flag; the Stage it is Gated at starts when the
+    // gate opens. With an Abandoned Prerequisite to waive (LASSO-267) it retries as usual, and cleared() waives it first.
     if (ticket.state === "active" && ticket.flagged_at && progress.gated(ticket) && !progress.abandonedPrerequisites(ticket).length) return this.cleared(ticket, "retry", async () => undefined);
     const { pipeline, stage } = progress.flaggedStage(ticket);
     if (stage.kind === "runner") this.affordable(ticket, pipeline, stage);

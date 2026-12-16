@@ -514,7 +514,9 @@ describe("a Prerequisite that is Abandoned", () => {
     const met = await detailOf(laisso, b.id);
     expect(met.flag).toBeNull();
     expect(met.prerequisites[0]!.metAt).toBeTruthy();
-    expect(await checkNow(laisso)).toContain("started implement");
+    // The Tick the link kicked may be opening the same gate, and then starts the Stage itself.
+    await checkNow(laisso);
+    expect((await detailOf(laisso, b.id)).sessions.map((s) => s.stage)).toEqual(["implement"]);
     expect(await noticesNow(laisso, "Gated")).toEqual([]);
   });
 
@@ -1148,6 +1150,135 @@ describe("a Prerequisite that gates a later Stage", () => {
       }, "the wait Stage to finish");
       expect(after.flag).toBeNull();
     });
+  });
+
+  describe("the other Ticket's upgrade, before a Tick sees it reached the Stage", () => {
+    const BUILD = "stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n  - name: build\n    human: true\n    prompt: Build.\n";
+    const CI = "stages:\n  - name: plan\n    human: true\n    prompt: Plan.\n  - name: ci\n    wait: action check\n    budget: { wallTime: 2s }\n  - name: build\n    human: true\n    prompt: Build.\n";
+    const REWORDED = STAGED.replace("prompt: Plan.", "prompt: Plan carefully.");
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    /** The base moves on, so an untouched branch is stale; returns its new tip. */
+    const moveBase = async (app: Awaited<ReturnType<typeof start>>["app"]) => {
+      await writeFile(path.join(app.path, "base.txt"), "moved\n");
+      app.git(["add", "."]);
+      app.git(["commit", "-q", "-m", "base moves"]);
+      app.git(["push", "-q", "origin", "main"]);
+      return app.git(["rev-parse", "HEAD"]);
+    };
+    const builds = async (laisso: Laisso) => (await notices(laisso, "Later")).filter((n) => n === "build needs you");
+
+    for (const [kind, yaml] of [["keeps", REWORDED], ["removes", without("review", STAGED)]] as const) {
+      it(`opens a human Stage's gate with one notice and a refreshed branch, when it ${kind} the Stage`, async () => {
+        const { laisso, app } = await start({ later: BUILD });
+        const a = await admit(laisso, "Prereq", "staged");
+        const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:build`]);
+        await pull(laisso, b.id, "done");
+        await expectGated(laisso, b.id, "build", `${short(a.id)} (stage review)`);
+        const tip = await moveBase(app);
+        await pull(laisso, a.id, "done");
+        // Removing review would strand the Ticket on it, so it walks on to ship first.
+        if (kind === "removes") await pull(laisso, a.id, "done");
+        await edit(laisso, "staged", yaml);
+        await pull(laisso, a.id, "upgrade");
+        await noticed(laisso, "Later", "build needs you");
+        const open = await detailOf(laisso, b.id);
+        expect(open.display.state).toBe("needs_you");
+        expect(open.flag).toBeNull();
+        expect(open.prerequisites[0]!.metAt).toBeTruthy();
+        expect(app.git(["rev-parse", "HEAD"], b.worktree)).toBe(tip);
+        await checkNow(laisso);
+        await sleep(300);
+        expect(await builds(laisso)).toHaveLength(1);
+      });
+    }
+
+    it("restarts a wait Stage's wallTime", async () => {
+      const { laisso } = await start({ later: CI }, { actions: { check: { run: "true" } } });
+      const a = await admit(laisso, "Prereq", "staged");
+      const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:ci`]);
+      await pull(laisso, b.id, "done");
+      await sleep(2200);
+      await expectGated(laisso, b.id, "ci", `${short(a.id)} (stage review)`);
+      await pull(laisso, a.id, "done");
+      await edit(laisso, "staged", REWORDED);
+      await pull(laisso, a.id, "upgrade");
+      const after = await waitFor(async () => {
+        await checkNow(laisso);
+        const t = await detailOf(laisso, b.id);
+        return t.flag || t.stage.name === "build" ? t : null;
+      }, "the wait Stage to finish");
+      expect(after.flag).toBeNull();
+    });
+
+    it("opens the gate once when it lands while the Tick is refreshing the branch", async () => {
+      const { laisso, app } = await start({ later: BUILD });
+      const a = await admit(laisso, "Prereq", "staged");
+      const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:build`]);
+      await pull(laisso, b.id, "done");
+      const tip = await moveBase(app);
+      // Every fetch now takes a while, and leaves a line as it starts.
+      const dir = await mkdtemp(path.join(tmpdir(), "laisso-fetch-"));
+      const fetches = path.join(dir, "fetches");
+      app.git(["config", "remote.origin.uploadpack", `echo fetch >> '${fetches}'; sleep 1.5; git-upload-pack`]);
+      await pull(laisso, a.id, "done");
+      await edit(laisso, "staged", REWORDED);
+      const tick = checkNow(laisso);
+      await waitFor(async () => (existsSync(fetches) ? true : null), "the Tick's refresh to start");
+      expect((await detailOf(laisso, b.id)).display.state).toBe("gated");
+      await pull(laisso, a.id, "upgrade");
+      await tick;
+      await noticed(laisso, "Later", "build needs you");
+      await checkNow(laisso);
+      await sleep(300);
+      expect(await builds(laisso)).toHaveLength(1);
+      expect(laisso.stdout().split("gate.opened").length - 1).toBe(1);
+      expect(laisso.stdout().split("gate.branch_refreshed").length - 1).toBe(1);
+      expect(app.git(["rev-parse", "HEAD"], b.worktree)).toBe(tip);
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    it("refreshes a Flagged Ticket's branch but starts nothing until its Flag is cleared", async () => {
+      const { laisso, app } = await start();
+      const a = await admit(laisso, "Prereq", "staged");
+      const b = await admit(laisso, "Later", "later", [`${short(a.id)}@stage:review@gates:implement`]);
+      await pull(laisso, b.id, "done");
+      // Flagged while Gated: review goes, then comes back and is reached.
+      await edit(laisso, "staged", without("review", STAGED));
+      await pull(laisso, a.id, "upgrade");
+      expect((await detailOf(laisso, b.id)).flag?.reason).toBe("prerequisite.stage_missing");
+      await edit(laisso, "staged", STAGED);
+      await pull(laisso, a.id, "upgrade");
+      await pull(laisso, a.id, "done");
+      const tip = await moveBase(app);
+      await edit(laisso, "staged", REWORDED);
+      await pull(laisso, a.id, "upgrade");
+      await checkNow(laisso);
+      const flagged = await detailOf(laisso, b.id);
+      expect(flagged.flag).not.toBeNull();
+      expect(flagged.sessions.filter((s) => s.stage === "implement")).toEqual([]);
+      expect(app.git(["rev-parse", "HEAD"], b.worktree)).toBe(tip);
+      await pull(laisso, b.id, "retry");
+      await checkNow(laisso);
+      expect((await detailOf(laisso, b.id)).display.state).toBe("running");
+    });
+  });
+
+  it("does not leave a wait Stage its own upgrade gates while the check was running", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "laisso-check-"));
+    const began = path.join(dir, "began");
+    const stages = { plan: "  - name: plan\n    human: true\n    prompt: Plan.\n", ci: "  - name: ci\n    wait: action check\n", ship: "  - name: ship\n    human: true\n    prompt: Ship.\n" };
+    const { laisso } = await start({ later: `stages:\n${stages.plan}${stages.ci}${stages.ship}` }, { actions: { check: { run: `touch '${began}'; sleep 1.5` } } });
+    const a = await admit(laisso, "Prereq", "solo");
+    const b = await admit(laisso, "Later", "later", [`${short(a.id)}@done@gates:ship`]);
+    await pull(laisso, b.id, "done");
+    const tick = checkNow(laisso);
+    await waitFor(async () => (existsSync(began) ? true : null), "the check to start");
+    await edit(laisso, "later", `stages:\n${stages.plan}${stages.ship}${stages.ci}`);
+    await pull(laisso, b.id, "upgrade");
+    await tick;
+    await expectGated(laisso, b.id, "ci", `${short(a.id)} (done)`);
+    expect((await detailOf(laisso, b.id)).state).toBe("active");
+    await rm(dir, { recursive: true, force: true });
   });
 
   it("adds a second Prerequisite that loses its Stage to the Flag, with one notice, and raises neither again once cleared", async () => {
