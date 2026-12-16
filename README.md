@@ -83,7 +83,7 @@ The full glossary is [CONTEXT.md](CONTEXT.md).
 | `laisso add <ref \| prompt>`         | make a Ticket from a tracker reference or a prompt        |
 | `laisso add <prompt> --pr <pr> --pipeline pr-review` | review a teammate's PR                    |
 | `laisso add <ref \| prompt> --target <branch>` | start from that branch and open its PRs against it |
-| `laisso add <ref \| prompt> --after <ticket>[@merged\|@done\|@stage:<name>]` | hold the first Stage until that Ticket's PRs merge (or it is done, or reaches that Stage) |
+| `laisso add <ref \| prompt> --after <ticket>[@merged\|@done\|@stage:<name>][@gates:<stage>]` | gate the first Stage, or the one `@gates:` names, until that Ticket's PRs merge (or it is done, or reaches that Stage) |
 | `laisso target <ticket> <branch>`    | change a Ticket's Target Branch before its first Stage    |
 | `laisso status [ticket]`             | print the Ledger, or one Ticket's detail                  |
 | `laisso check [ticket]`              | run a tick now and print what changed                     |

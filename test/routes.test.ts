@@ -805,6 +805,8 @@ describe("holding before a Route (LASSO-196)", () => {
     const ticket = await add(laisso);
     const held = await settled(laisso, ticket.id);
     expect(held).toMatchObject({ stage: { name: "gate" }, display: { state: "holding", why: "Start implement via back when ready" } });
+    // Each notice is posted by its own process: wait for this one, or the next may be recorded first.
+    await notified(laisso, "gate finished; Start implement via back when ready");
     await start(laisso, ticket.id);
 
     // ahead does not hold, and passes over polish with its advance: false: the Ticket lands at ship.

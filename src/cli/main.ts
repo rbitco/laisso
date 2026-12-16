@@ -20,8 +20,9 @@ const USAGE = `usage:
                             review a teammate's PR; the findings land in the worktree
   laisso add <ref | prompt> --target <branch>
                             start the Ticket from that branch and open its PRs against it
-  laisso add <ref | prompt> --after <ticket>[@merged|@done|@stage:<name>]
-                            hold its first Stage until that Ticket's PRs merge, it reaches the Stage, or it is done
+  laisso add <ref | prompt> --after <ticket>[@merged|@done|@stage:<name>][@gates:<stage>]
+                            gate its first Stage, or the one @gates: names, until that Ticket's PRs
+                            merge, it reaches the Stage, or it is done
   laisso target <ticket> <branch>
                             change a Ticket's Target Branch before its first Stage starts
   laisso status [ticket]     print the Ledger, or one Ticket's detail
@@ -44,7 +45,8 @@ options:
   --pr <pr>        add: link a PR as Referenced (repeatable); without --repo, its repo is the Ticket's
   --target <b>     add: the Target Branch; the repo's default branch otherwise
   --after <t>      add: a Prerequisite (repeatable): <ticket>@merged (the default), <ticket>@done,
-                   or <ticket>@stage:<name> (at that Stage or past it)
+                   or <ticket>@stage:<name> (at that Stage or past it); it gates the first
+                   Stage, or the one a trailing @gates:<stage> names and every later one
   --referenced     pr link: link for context only, not as the Ticket's own work
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked

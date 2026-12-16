@@ -115,10 +115,10 @@ export class Runs {
       // The base is resolved before the re-check below, so nothing is awaited between it and the start.
       const base = await baseOf(ticket);
       if (this.deps.queue.freeSlots() <= 0) break;
-      // A human may have moved the Ticket while an earlier launch awaited (a Skip, say): start only what is still due.
+      // A human may have moved the Ticket while an earlier launch awaited (a Skip, say, or an upgrade that puts its Stage behind a gate): start only what is still due.
       const fresh = this.deps.tickets.get(ticket.id);
       // Nor while its Target Branch is being changed, or once it has changed since `base` was read: the next tick starts it on the moved branch.
-      if (!fresh || fresh.state !== "active" || fresh.stage !== stage.name || fresh.holding_since || fresh.flagged_at || this.deps.busy?.(ticket.id) || fresh.target_branch !== ticket.target_branch) continue;
+      if (!fresh || fresh.state !== "active" || fresh.stage !== stage.name || fresh.holding_since || fresh.flagged_at || this.deps.progress.gated(fresh) || this.deps.busy?.(ticket.id) || fresh.target_branch !== ticket.target_branch) continue;
       changes.push({ ticket: ticket.id, summary: await this.launch(ticket, pipeline, stage, "auto", base) });
     }
     return changes;

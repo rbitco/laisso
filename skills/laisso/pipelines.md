@@ -172,7 +172,7 @@ Ticket arrives.
 | `name` | required |
 | `wait` | required: a check Action, as `action <name>` or `{ action: <name>, with: { ... } }` |
 | `routes` | optional; the check may pick one with `laisso route` |
-| `budget` | optional; only `wallTime`: Flag `budget.wall_time` when not met within it. No limit by default |
+| `budget` | optional; only `wallTime`: Flag `budget.wall_time` when not met within it, not counting time spent Gated. No limit by default |
 | `advance` | `true` (default); `false` holds once met, as for a Runner Stage, including before a Route the check picked (Start takes it, Skip declines it) |
 
 Nothing else is allowed. Each run of the check:

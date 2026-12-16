@@ -315,6 +315,7 @@ describe("the tick after a Target Branch change", () => {
     const deps = {
       queue: { runnable: () => ({ ready: [{ ticket: queued, pipeline: {}, stage: { name: "implement" } }], problems: [] }), freeSlots: () => 1 },
       tickets: { get: (): { target_branch: string | null } => fresh },
+      progress: { gated: () => false },
       busy: () => false,
     };
     const runs = new Runs(deps as unknown as ConstructorParameters<typeof Runs>[0]);
@@ -322,8 +323,13 @@ describe("the tick after a Target Branch change", () => {
     runs.launch = async (...args: unknown[]) => (launched.push(args), "started implement");
     expect(await runs.startRunnable()).toEqual([]);
     expect(launched).toEqual([]);
-    // With the target as read, it starts.
+    // Nor when an upgrade meanwhile put its Stage behind a gate (LASSO-266).
     deps.tickets.get = () => queued;
+    deps.progress.gated = () => true;
+    expect(await runs.startRunnable()).toEqual([]);
+    expect(launched).toEqual([]);
+    // With the target as read and no gate, it starts.
+    deps.progress.gated = () => false;
     expect(await runs.startRunnable()).toEqual([{ ticket: queued.id, summary: "started implement" }]);
     expect(launched).toHaveLength(1);
   });

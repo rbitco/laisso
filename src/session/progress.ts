@@ -14,8 +14,8 @@ import { decide, heldRoute, startLabel, type Exit, type RoutePick, type TakeRout
 import { holdDropped, type Upgrades } from "../store/upgrades.ts";
 import type { CheckRun } from "../artifact/action-check.ts";
 import type { Budgets } from "../budget/budgets.ts";
-import type { Prerequisites } from "../store/prerequisites.ts";
-import { isMet, waitsOn } from "../intake/prerequisites.ts";
+import type { PrerequisiteRow, Prerequisites, PrerequisiteWithTicket } from "../store/prerequisites.ts";
+import { gateable, gatingAt, isMet, reachedOf, waitsOn } from "../intake/prerequisites.ts";
 import { refreshBranch, type Refresh } from "../gate/refresh.ts";
 
 /** What Send to Stage asks for: the target Stage, the human's instructions, and a declared Route to reuse, if any. */
@@ -64,7 +64,7 @@ export interface ProgressDeps {
   budgets: Budgets;
   /** Each Version upgrade, where a dropped Route pick is kept. */
   upgrades: Upgrades;
-  /** Each Ticket's Prerequisites: while one is unmet the Ticket is Gated and nothing starts. */
+  /** Each Ticket's Prerequisites: while an unmet one gates its Stage the Ticket is Gated and nothing starts. */
   prerequisites: Prerequisites;
   log: Logger;
   notifier: Notifier;
@@ -76,7 +76,7 @@ export interface ProgressDeps {
   /** The check run under way with this id (its LAISSO_SESSION), or null: where a check's `laisso route` pick goes. */
   checkRun: (id: string) => CheckRun | null;
   teardown: Teardown;
-  /** Moves an untouched branch to its base's tip when a waiver opens the gate; git unless a test says otherwise. */
+  /** Moves an untouched branch to its base's tip as the gate opens, or a waiver opens it; git unless a test says otherwise. */
   refresh?: Refresh;
 }
 
@@ -89,6 +89,8 @@ export interface ProgressDeps {
  */
 export class Progress {
   private deps: ProgressDeps;
+  /** The branch refreshes under way, by Ticket id. */
+  private refreshes = new Map<string, Promise<void>>();
 
   constructor(deps: ProgressDeps) {
     this.deps = deps;
@@ -138,14 +140,96 @@ export class Progress {
     return ticket.state === "active" && !ticket.flagged_at && !ticket.holding_since && !this.gated(ticket) && this.deps.sessions.running(ticket.id).length === 0;
   }
 
-  /** Whether the Ticket is Gated: active, with a Prerequisite not yet met (CONTEXT.md: Gated). */
-  gated(ticket: Pick<TicketRow, "id" | "state">): boolean {
-    return this.deps.prerequisites.gated(ticket);
+  /**
+   * Whether the Ticket is Gated: at a Stage an unmet Prerequisite gates, or past it (CONTEXT.md: Gated). Holding for
+   * Start it is not, yet: Start releases it into its gate.
+   */
+  gated(ticket: TicketRow): boolean {
+    return gateable(ticket) && this.gating(ticket).length > 0;
   }
 
-  /** What a Gated Ticket waits on: `LASSO-12 (merged), 4F3K9QZ2 (done)`, with any that was Abandoned named. */
-  waitsOn(ticket: Pick<TicketRow, "id">): string {
-    return waitsOn(this.deps.prerequisites.withTickets(ticket.id).filter((p) => p.met_at === null));
+  /** The Ticket's unmet Prerequisites that gate the Stage it is at; one that gates a later Stage is left out. */
+  private gating(ticket: TicketRow): PrerequisiteWithTicket[] {
+    const unmet = this.deps.prerequisites.withTickets(ticket.id).filter((row) => row.met_at === null);
+    if (!unmet.length) return [];
+    const current = this.current(ticket);
+    return gatingAt(unmet, "problem" in current ? null : current.pipeline.stages.map((s) => s.name), ticket.stage);
+  }
+
+  /** The ids of the Tickets whose unmet Prerequisites gate the Stage a Ticket is at. */
+  gatingIds(ticket: TicketRow): string[] {
+    return this.gating(ticket).map((row) => row.prerequisite);
+  }
+
+  /** Whether a Prerequisite's threshold is reached now, from what Laisso last recorded; a Pipeline that cannot be read reaches no Stage. */
+  prerequisiteMet(row: PrerequisiteRow): boolean {
+    const of = this.deps.tickets.get(row.prerequisite);
+    if (!of) return false;
+    const pipeline = row.threshold === "stage" ? this.pipelineOf(of) : null;
+    return isMet(of, row.threshold, this.deps.links.links(of.id), row.stage, pipeline ? reachedOf(of, pipeline, this.deps.visits.forTicket(of.id)) : undefined);
+  }
+
+  /** The Pipeline a Ticket runs, or null when it cannot be read. */
+  private pipelineOf(ticket: TicketRow): Pipeline | null {
+    try {
+      return this.deps.versions.forTicket(ticket, this.deps.home.pipelinesDir);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Stamp Prerequisites found met. When that leaves nothing gating a Gated Ticket, the gate opens: its untouched
+   * branch is brought up to its base first, so no Session starts on the stale base while git runs, then the Stage is
+   * entered. Returns the Stage opened (null when its Pipeline cannot be read), or null when no gate opened. The Tick
+   * and an upgrade of the other Ticket may both call this at once: the first to stamp opens the gate, the other finds
+   * it open and returns null. A Flagged Ticket's branch is refreshed too, but its Stage waits for the Flag to clear.
+   */
+  async meet(ticketId: string, met: PrerequisiteRow[], now: () => string = () => new Date().toISOString()): Promise<{ stage: Stage | null } | null> {
+    const ids = new Set(met.map((row) => row.prerequisite));
+    const ticket = this.deps.tickets.get(ticketId)!;
+    if (this.gated(ticket) && this.gating(ticket).every((row) => ids.has(row.prerequisite))) await this.refreshed(ticket);
+    // Re-read: the refresh awaited, and the Ticket may have been Abandoned, Flagged, upgraded or opened meanwhile.
+    const fresh = this.deps.tickets.get(ticketId)!;
+    const shut = this.gated(fresh);
+    for (const row of met) {
+      if (this.deps.prerequisites.meet(ticketId, row.prerequisite, now())) this.deps.log.info("gate.met", { ticket: ticketId, prerequisite: row.prerequisite, threshold: row.threshold });
+    }
+    if (!shut || fresh.flagged_at || this.gated(fresh)) return null;
+    const current = this.current(fresh);
+    if ("problem" in current) return { stage: null };
+    this.deps.log.info("gate.opened", { ticket: ticketId, stage: current.stage.name });
+    // A wait Stage's time limit counts from here, not from when the Ticket arrived at the shut gate.
+    this.entered(this.deps.tickets.update(ticketId, { unflagged_at: now() }), current.stage);
+    return { stage: current.stage };
+  }
+
+  /**
+   * Meet the unmet `stage` Prerequisites on this Ticket that it has already reached, as the next Tick would, opening
+   * the gates that leaves open. An upgrade calls this first, while the Ticket's Version still has the Stage order they
+   * count by. Repeats until none is left, since the Ticket may reach another Stage during a refresh: on return, and
+   * until the caller next awaits, every one still unmet is not reached.
+   */
+  async meetReached(prerequisite: string): Promise<void> {
+    for (;;) {
+      const reached = this.deps.prerequisites.waitingOnStage(prerequisite).filter((row) => this.prerequisiteMet(row));
+      if (!reached.length) return;
+      await Promise.all(reached.map((row) => this.meet(row.ticket, [row])));
+    }
+  }
+
+  /** Bring the Ticket's untouched branch up to its base. Callers that overlap share one refresh, so none goes on while git still runs. */
+  private refreshed(ticket: TicketRow): Promise<void> {
+    const under = this.refreshes.get(ticket.id);
+    if (under) return under;
+    const refresh = refreshBranch(ticket, this.deps.log, this.deps.refresh).finally(() => this.refreshes.delete(ticket.id));
+    this.refreshes.set(ticket.id, refresh);
+    return refresh;
+  }
+
+  /** What a Gated Ticket waits on at its Stage: `LASSO-12 (merged), 4F3K9QZ2 (done)`, with any that was Abandoned named. */
+  waitsOn(ticket: TicketRow): string {
+    return waitsOn(this.gating(ticket));
   }
 
   /** Refuse every Trigger but Abandon while the Ticket is Gated. */
@@ -153,13 +237,10 @@ export class Progress {
     if (this.gated(ticket)) throw new TriggerError(`Ticket ${ticketLabel(ticket)} is Gated: waits on ${this.waitsOn(ticket)}`);
   }
 
-  /**
-   * A Ticket just admitted: its first Stage is current, and the tracker learns of it in the background. A Gated
-   * Ticket's human first Stage needs no one yet: the Gate calls `entered` when it opens.
-   */
+  /** A Ticket just admitted: its first Stage is current, and the tracker learns of it in the background. */
   async admitted(ticket: TicketRow): Promise<void> {
     const current = this.current(ticket);
-    if (!("problem" in current) && !this.gated(ticket)) this.entered(ticket, current.stage);
+    if (!("problem" in current)) this.entered(ticket, current.stage);
     this.deps.mirror.pushSoon(ticket.id);
   }
 
@@ -219,9 +300,24 @@ export class Progress {
     return cleared;
   }
 
-  /** An exit whose waiver left another Prerequisite unmet only clears the Flag: the Ticket is Gated again, nothing started. */
+  /**
+   * An exit whose waiver left another Prerequisite unmet only clears the Flag: the Ticket is Gated again, nothing
+   * started. The Flag cleared may have hidden a Prerequisite whose Stage is gone; that one is Flagged now, or no one
+   * would learn of it. Not after a `prerequisite.stage_missing` Flag: its human chose to keep waiting. Nor while the
+   * Ticket holds: it is not Gated until Start, and is Flagged then.
+   */
   stillGated(ticketId: string, exit: string): TicketRow {
+    const reason = this.deps.tickets.get(ticketId)!.flag_reason;
     const cleared = this.unflag(ticketId, exit);
+    if (cleared.holding_since) {
+      this.deps.mirror.pushSoon(ticketId);
+      return cleared;
+    }
+    const missing = reason === STAGE_MISSING_REASON ? [] : this.missingStages(cleared);
+    if (missing.length) {
+      this.raise(ticketId, STAGE_MISSING_REASON, missing.join("; "));
+      return this.deps.tickets.get(ticketId)!;
+    }
     this.deps.log.info("ticket.gated", { ticket: ticketId, exit, waits_on: this.waitsOn(cleared) });
     this.deps.mirror.pushSoon(ticketId);
     return cleared;
@@ -232,14 +328,71 @@ export class Progress {
   }
 
   /**
-   * A Stage just became current (at intake, or by advancing): a human Stage is an Attention event. Arrived by a
-   * Route, the notification names the Route and the Stage it came from (LASSO-198), so the human knows why.
+   * A Stage just became current, however the Ticket got there (Intake, walk, Route, send, Start, upgrade, or its gate
+   * opening): a human Stage is an Attention event. Arrived by a Route, the notification names the Route and the Stage
+   * it came from (LASSO-198), so the human knows why. A Ticket Gated here needs no one yet: the Gate calls this again
+   * when it opens. It may be Flagged here instead, so re-read the Ticket after.
    */
   entered(ticket: TicketRow, stage: Stage): void {
+    if (this.gated(ticket)) return this.arrivedGated(ticket, stage);
     if (stage.kind !== "runner" || !stage.human) return;
     const visit = this.deps.visits.current(ticket.id);
     const from = visit?.arrived_by === "route" && visit.route && visit.from_visit !== null ? this.deps.visits.forTicket(ticket.id).find((v) => v.id === visit.from_visit) : undefined;
     this.deps.notifier.post("human", ticket, from ? `${stage.name} needs you: Route ${visit!.route} from ${from.stage}` : `${stage.name} needs you`);
+  }
+
+  /**
+   * The Ticket reached a Stage an unmet Prerequisite gates. One that can no longer be met as written Flags the Ticket
+   * now, not while earlier Stages still had work to do (LASSO-266): its Ticket was Abandoned, or was upgraded to a
+   * Version without the Stage waited for. With both, the Abandoned one is Flagged first, and the missing Stage once
+   * that is waived (`stillGated`).
+   */
+  private arrivedGated(ticket: TicketRow, stage: Stage): void {
+    // Already Flagged: the Flag stands, and is not raised twice.
+    if (ticket.flagged_at) return;
+    this.flagUnmeetable(ticket, this.gatingIds(ticket));
+    if (this.deps.tickets.get(ticket.id)!.flagged_at) return;
+    this.deps.log.info("ticket.gated", { ticket: ticket.id, stage: stage.name, waits_on: this.waitsOn(ticket) });
+  }
+
+  /**
+   * Flag a Gated Ticket for those of its Prerequisites on `prerequisites` that gate it now and can no longer be met as
+   * written. The caller names only the ones that just became so, or just began to gate it, so a Flag a human cleared
+   * is not raised again. A Ticket already Flagged is not notified again: a Flag for the same reason has its detail
+   * grow to name every one, and any other Flag raises this one when it is cleared (`stillGated`).
+   */
+  flagUnmeetable(ticket: TicketRow, prerequisites: string[]): void {
+    if (!gateable(ticket)) return;
+    const abandoned = this.abandonedPrerequisites(ticket).filter((of) => prerequisites.includes(of.id));
+    const missing = this.missingStages(ticket, prerequisites);
+    if (!ticket.flagged_at) {
+      for (const of of abandoned) this.deps.log.info("prerequisite.abandoned", { ticket: ticket.id, prerequisite: of.id });
+      if (abandoned.length) this.raise(ticket.id, ABANDONED_REASON, abandonedDetail(abandoned));
+      else if (missing.length) this.raise(ticket.id, STAGE_MISSING_REASON, missing.join("; "));
+      return;
+    }
+    const detail =
+      ticket.flag_reason === ABANDONED_REASON && abandoned.length
+        ? abandonedDetail(this.abandonedPrerequisites(ticket))
+        : ticket.flag_reason === STAGE_MISSING_REASON && missing.length
+          ? this.missingStages(ticket).join("; ")
+          : null;
+    if (detail === null) return;
+    this.deps.tickets.update(ticket.id, { flag_detail: detail });
+    this.deps.mirror.pushSoon(ticket.id);
+  }
+
+  /**
+   * A line for each Prerequisite gating the Ticket now (of those on `only`, when given) that waits for a Stage its
+   * Ticket's Version lacks. One already met, though not stamped yet, is left to the next Tick.
+   */
+  private missingStages(ticket: TicketRow, only: string[] | null = null): string[] {
+    return this.gating(ticket).flatMap((row) => {
+      if (only && !only.includes(row.prerequisite)) return [];
+      if (!row.of || row.stage === null || this.prerequisiteMet(row)) return [];
+      const pipeline = this.pipelineOf(row.of);
+      return pipeline && !pipeline.stages.some((s) => s.name === row.stage) ? [stageMissingDetail(row.of, row.stage)] : [];
+    });
   }
 
   /**
@@ -311,7 +464,7 @@ export class Progress {
     this.deps.log.info("ticket.routed", { ticket: ticket.id, from: source.name, route: exit.route, stage: target.name, chosen_by: exit.chosenBy });
     this.entered(updated, target);
     this.deps.mirror.pushSoon(updated.id);
-    return updated;
+    return this.deps.tickets.get(updated.id)!;
   }
 
   /**
@@ -400,9 +553,9 @@ export class Progress {
     const arrival = { stage: target.name, arrived_by: "send" as const, route: request.route, chosen_by: "human" as const, text: route ? (route.replace ?? route.append ?? null) : null, note: request.note, replaces: route?.replace !== undefined };
     const updated = this.deps.tickets.arrive(ticket.id, arrival, { holding_since: null, runnable_since: null, ...unflagPatch(ticket, now) }, now);
     this.deps.log.info("ticket.sent", { ticket: ticket.id, from: current.stage.name, stage: target.name, route: request.route, overridden, flagged: ticket.flagged_at !== null, holding: ticket.holding_since !== null });
-    if (!this.gated(updated)) this.entered(updated, target);
+    this.entered(updated, target);
     this.deps.mirror.pushSoon(updated.id);
-    return updated;
+    return this.deps.tickets.get(updated.id)!;
   }
 
   /** The Route the current Visit picked for leaving and has not taken yet, as when a spent Route Flagged it, or null. */
@@ -456,7 +609,7 @@ export class Progress {
     const released = this.deps.tickets.update(ticket.id, { holding_since: null });
     this.deps.log.info("ticket.started", { ticket: ticket.id, stage: current.stage.name });
     this.entered(released, current.stage);
-    return released;
+    return this.deps.tickets.get(released.id)!;
   }
 
   /**
@@ -536,17 +689,17 @@ export class Progress {
 
   /**
    * Abandon: the Ticket leaves Laisso's attention for good (CONTEXT.md: Abandoned). Exits kills its Sessions and tears
-   * the worktree down after this. Each Ticket still waiting on it is Flagged `prerequisite.abandoned`, unless this
-   * Ticket already meets the threshold (its Owned PRs merged, not yet stamped by the Gate): that row is met instead.
+   * the worktree down after this. Each Ticket Gated on it now is Flagged `prerequisite.abandoned`, and one that has not
+   * reached the Stage it gates is Flagged when it does, unless this Ticket already meets the threshold (its Owned PRs
+   * merged, or the Stage reached, not yet stamped by the Gate): that row is met instead.
    */
   async abandon(ticket: TicketRow): Promise<TicketRow> {
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is already ${ticket.state}`);
     // Judged while the Ticket is still active, so a merged Prerequisite counts as met.
-    const links = this.deps.links.links(ticket.id);
     const waiting = this.deps.prerequisites.waitingOn(ticket.id);
-    const met = waiting.filter((row) => isMet(ticket, row.threshold, links));
-    for (const row of met) await this.meetOnAbandon(row.ticket, ticket.id, row.threshold);
-    // meetOnAbandon may await a refresh; a second Abandon that landed meanwhile is not run twice.
+    const met = waiting.filter((row) => this.prerequisiteMet(row));
+    for (const row of met) await this.meet(row.ticket, [row]);
+    // Each meet may await a refresh; a second Abandon that landed meanwhile is not run twice.
     const after = met.length ? this.deps.tickets.get(ticket.id)! : ticket;
     if (after.state !== "active") throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} is already ${after.state}`);
     const now = new Date().toISOString();
@@ -554,68 +707,41 @@ export class Progress {
     this.endHumanSessions(abandoned, "abandon");
     this.deps.log.info("ticket.abandoned", { ticket: ticket.id, stage: after.stage, flagged: after.flagged_at !== null });
     this.deps.mirror.pushSoon(abandoned.id);
-    for (const row of waiting) if (!met.includes(row)) await this.flagWaiter(row.ticket, abandoned);
+    for (const row of waiting) if (!met.includes(row)) this.flagWaiter(row.ticket, abandoned.id);
     return abandoned;
   }
 
   /**
-   * A Prerequisite met at the moment it is Abandoned is stamped, as the Gate would have. The last one opens the gate
-   * here, branch refreshed first, since the Gate will not see an ungated Ticket again.
+   * A Ticket Gated on one just Abandoned is Flagged, naming it; one not at the gate yet is left to run. One already
+   * Flagged is not notified again; if its Flag is for an Abandoned Prerequisite, its detail grows to name this one too.
    */
-  private async meetOnAbandon(waiterId: string, prerequisite: string, threshold: string): Promise<void> {
-    const waiter = this.deps.tickets.get(waiterId)!;
-    const last = this.deps.prerequisites.unmet(waiterId).every((row) => row.prerequisite === prerequisite);
-    if (last && !waiter.flagged_at) await refreshBranch(waiter, this.deps.log, this.deps.refresh);
-    if (!this.deps.prerequisites.meet(waiterId, prerequisite)) return;
-    this.deps.log.info("gate.met", { ticket: waiterId, prerequisite, threshold });
-    const fresh = this.deps.tickets.get(waiterId)!;
-    if (!last || fresh.flagged_at || fresh.state !== "active") return;
-    const current = this.current(fresh);
-    if ("problem" in current) return;
-    this.deps.log.info("gate.opened", { ticket: waiterId, stage: current.stage.name });
-    this.entered(fresh, current.stage);
-  }
-
-  /**
-   * A Ticket waiting on one just Abandoned is Flagged, naming it. One already Flagged is not notified again; if its
-   * Flag is for an Abandoned Prerequisite, its detail grows to name this one too.
-   */
-  private async flagWaiter(waiterId: string, abandoned: TicketRow): Promise<void> {
+  private flagWaiter(waiterId: string, abandoned: string): void {
     const waiter = this.deps.tickets.get(waiterId);
-    if (!waiter || waiter.state !== "active") return;
-    if (!waiter.flagged_at) {
-      this.deps.log.info("prerequisite.abandoned", { ticket: waiterId, prerequisite: abandoned.id });
-      return this.flag(waiterId, ABANDONED_REASON, `${ticketLabel(abandoned)} was Abandoned`);
-    }
-    if (waiter.flag_reason !== ABANDONED_REASON) return;
-    this.deps.tickets.update(waiterId, { flag_detail: this.abandonedPrerequisites(waiter).map((t) => `${ticketLabel(t)} was Abandoned`).join("; ") });
-    this.deps.mirror.pushSoon(waiterId);
+    if (waiter) this.flagUnmeetable(waiter, [abandoned]);
   }
 
-  /** The Tickets a Ticket still waits on that were Abandoned. */
-  abandonedPrerequisites(ticket: Pick<TicketRow, "id">): TicketRow[] {
-    return this.deps.prerequisites
-      .withTickets(ticket.id)
-      .filter((p) => p.met_at === null && p.of?.state === "abandoned")
-      .map((p) => p.of!);
+  /** The Abandoned Tickets whose Prerequisites gate the Stage a Ticket is at; one that gates a later Stage is left out. */
+  abandonedPrerequisites(ticket: TicketRow): TicketRow[] {
+    return this.gating(ticket).flatMap((row) => (row.of?.state === "abandoned" ? [row.of] : []));
   }
 
   /**
-   * Clearing a Flag waives the Ticket's Abandoned Prerequisites: their rows go, as if the human had removed them.
-   * Whatever the Flag's reason, so no exit can leave a Ticket Gated on a Ticket that will never get there. When
-   * nothing is left unmet, the untouched branch is brought up to its base first, as the Gate does when it opens.
-   * Call it after the exit's own checks pass, while the Ticket is still Flagged. `still` is true when the Ticket is
-   * still Gated; `ticket` is the Ticket as it is now. If another Trigger moved it on or cleared its Flag during the
-   * refresh, this throws before anything is waived, so the exit is refused whole.
+   * Clearing a Flag waives the Abandoned Prerequisites that gate the Ticket's Stage: their rows go, as if the human had
+   * removed them. Whatever the Flag's reason, so no exit can leave a Ticket Gated on a Ticket that will never get
+   * there; one that gates a later Stage stays, and Flags on arrival there. When nothing is left gating, the untouched
+   * branch is brought up to its base first, as the Gate does when it opens. Call it after the exit's own
+   * checks pass, while the Ticket is still Flagged. `still` is true when the Ticket is still Gated; `ticket` is the
+   * Ticket as it is now. If another Trigger moved it on or cleared its Flag during the refresh, this throws before
+   * anything is waived, so the exit is refused whole.
    */
   async waiveAbandoned(ticket: TicketRow): Promise<{ still: boolean; ticket: TicketRow }> {
     const waived = this.abandonedPrerequisites(ticket);
     if (!waived.length) return { still: this.gated(ticket), ticket };
     const gone = new Set(waived.map((t) => t.id));
-    const still = this.deps.prerequisites.unmet(ticket.id).some((row) => !gone.has(row.prerequisite));
+    const still = this.gating(ticket).some((row) => !gone.has(row.prerequisite));
     let fresh = ticket;
     if (!still) {
-      await refreshBranch(ticket, this.deps.log, this.deps.refresh);
+      await this.refreshed(ticket);
       fresh = this.unchanged(ticket);
     }
     for (const abandoned of this.abandonedPrerequisites(fresh)) {
@@ -638,6 +764,10 @@ export class Progress {
   }
 
   async flag(ticketId: string, reason: string, detail: string | null): Promise<void> {
+    this.raise(ticketId, reason, detail);
+  }
+
+  private raise(ticketId: string, reason: string, detail: string | null): void {
     const flagged = this.deps.tickets.update(ticketId, { flagged_at: new Date().toISOString(), flag_reason: reason, flag_detail: detail, runnable_since: null });
     this.deps.log.info("ticket.flagged", { ticket: ticketId, reason, detail });
     this.deps.notifier.post("flagged", flagged, detail ? `${reason}: ${detail}` : reason);
@@ -656,6 +786,21 @@ export class Progress {
 /** The Flag reason for a Ticket whose Prerequisite was Abandoned. */
 const ABANDONED_REASON = "prerequisite.abandoned";
 
+/** The Flag reason for a Ticket whose Prerequisite waits for a Stage its Ticket no longer has. */
+const STAGE_MISSING_REASON = "prerequisite.stage_missing";
+
+/** Whether a Flag is for a Prerequisite, and so means nothing once none gates the Ticket. */
+export const isPrerequisiteFlag = (reason: string | null) => reason === ABANDONED_REASON || reason === STAGE_MISSING_REASON;
+
+const abandonedDetail = (tickets: TicketRow[]) => tickets.map((t) => `${ticketLabel(t)} was Abandoned`).join("; ");
+
+/** The detail of a `prerequisite.stage_missing` Flag: the Ticket waited on, as upgraded, and the Stage it lost. */
+function stageMissingDetail(of: TicketRow, stage: string): string {
+  return of.pipeline_version === null
+    ? `${ticketLabel(of)} runs ${of.pipeline}, which has no Stage ${stage} now`
+    : `${ticketLabel(of)} was upgraded to ${of.pipeline} v${of.pipeline_version}, which has no Stage ${stage}`;
+}
+
 /** Refuse a Route the Stage does not declare; null (dropping the pick) always passes. */
 function declares(stage: Stage, route: string | null): void {
   if (route === null || stage.routes?.[route]) return;
@@ -669,6 +814,6 @@ function pickLine(pick: RoutePick): string {
 }
 
 /** The fields that clear a Flag, when there is one to clear; the reason goes with it. */
-function unflagPatch(ticket: TicketRow, now: string): Partial<TicketRow> {
+export function unflagPatch(ticket: TicketRow, now: string): Partial<TicketRow> {
   return ticket.flagged_at ? { flagged_at: null, flag_reason: null, flag_detail: null, unflagged_at: now } : {};
 }

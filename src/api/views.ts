@@ -18,7 +18,7 @@ import type { PrState } from "../review/feedback.ts";
 import { roundDue, type PrLinkRow, type PrRole, type PrSource } from "../store/links.ts";
 import type { VersionNotice } from "../version-notice.ts";
 import type { PrerequisiteWithTicket, Threshold } from "../store/prerequisites.ts";
-import { thresholdLabel, waitsOn } from "../intake/prerequisites.ts";
+import { gateable, gatingAt, thresholdLabel, waitsOn } from "../intake/prerequisites.ts";
 import { targetLock } from "../intake/retarget.ts";
 
 /** /api/health: which Laisso answered. The version and Laisso home tell an installed Laisso from a dev clone's. */
@@ -217,6 +217,8 @@ export interface PrerequisiteView {
   stage: string | null;
   /** The threshold as people read it: `merged`, `done`, or `stage review`. */
   thresholdLabel: string;
+  /** The Stage of this Ticket it gates (LASSO-266), its first unless named; null when its Pipeline cannot be read. */
+  gates: string | null;
   /** When it was met; once set it stays, whatever either Ticket does after. Null while it waits. */
   metAt: string | null;
   /** The Prerequisite Ticket's own state, so an Abandoned one can be named; null when the Ticket is gone. */
@@ -589,9 +591,9 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   const held = ticket.holding_since && stage ? heldRoute(stage, visit?.picked_route ?? null) : null;
   const walkOn = ticket.holding_since && stage && !held && holdDropped(ticket, visit, ctx.upgradesFor(ticket)) ? { next: pipeline!.stages[index + 1]?.name ?? null } : null;
   const start = held || walkOn ? startLabel(ticket.stage, held, walkOn) : null;
-  // Gated (LASSO-263): a Prerequisite is unmet, so the first Stage has not started.
-  const unmet = ticket.state === "active" ? ctx.prerequisitesFor(ticket).filter((p) => p.met_at === null) : [];
-  const gated = unmet.length ? waitsOn(unmet) : null;
+  // Gated (LASSO-263): an unmet Prerequisite gates this Stage, so it has not started.
+  const gating = gatingNow(ticket, pipeline, ctx);
+  const gated = gating.length ? waitsOn(gating) : null;
   const display = displayState(ticket, links, stage, rows[0] ?? null, queue, budget.rounds.limit, takenOver, check, start, gated);
   const resume = stage?.kind === "runner" ? (last: SessionRow) => resumeRefusal(stage.name, last, ticketProfile(ctx.profiles, ticket, pipeline!, stage)) : () => null;
   const finished = held || walkOn ? stage : index > 0 ? pipeline!.stages[index - 1]! : null;
@@ -641,6 +643,11 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   };
 }
 
+/** The Prerequisites a Gated Ticket waits on at its Stage; none when it is not Gated. The rule is `Progress.gated`'s. */
+function gatingNow(ticket: TicketRow, pipeline: Pipeline | null, ctx: ViewContext): PrerequisiteWithTicket[] {
+  return gateable(ticket) ? gatingAt(ctx.prerequisitesFor(ticket), pipeline && pipeline.stages.map((s) => s.name), ticket.stage) : [];
+}
+
 export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail {
   const sessions = ctx.sessionsFor(ticket).map((row) => sessionView(row, Date.now(), ctx.feedbackFor(row)));
   const pipeline = ctx.pipelineFor(ticket);
@@ -650,15 +657,13 @@ export function ticketDetail(ticket: TicketRow, ctx: ViewContext): TicketDetail 
   const view = ticketView(ticket, ctx);
   const upgrades = upgradeViews(ctx.upgradesFor(ticket), visits, pipeline);
   const markDone = markDoneView(view, pipeline, ctx.visitsFor(ticket));
-  const rows = ctx.prerequisitesFor(ticket);
-  const prerequisites = rows.map((p) => prerequisiteView(p, ctx.baseUrl));
+  const prerequisites = ctx.prerequisitesFor(ticket).map((p) => prerequisiteView(p, pipeline, ctx.baseUrl));
   // Gated, Flagged or not: the server refuses Send to Stage until the gate opens.
-  const gated = ticket.state === "active" && rows.some((p) => p.met_at === null);
-  const send = gated ? null : sendView(ticket, pipeline, sessions);
+  const send = gatingNow(ticket, pipeline, ctx).length ? null : sendView(ticket, pipeline, sessions);
   return { ...view, prerequisites, session: sessions[0] ?? null, sessions, pipelineDrift: ctx.driftFor(ticket), profiles, send, markDone, visits, arcs, upgrades, chat: chatView(ticket, ctx), targetLocked: targetLock(ticket, ctx.sessionsFor(ticket), ctx.visitsFor(ticket)) };
 }
 
-function prerequisiteView(p: PrerequisiteWithTicket, baseUrl: string): PrerequisiteView {
+function prerequisiteView(p: PrerequisiteWithTicket, pipeline: Pipeline | null, baseUrl: string): PrerequisiteView {
   return {
     id: p.prerequisite,
     label: p.of ? ticketLabel(p.of) : shortId(p.prerequisite),
@@ -666,6 +671,7 @@ function prerequisiteView(p: PrerequisiteWithTicket, baseUrl: string): Prerequis
     threshold: p.threshold,
     stage: p.stage,
     thresholdLabel: thresholdLabel(p),
+    gates: p.gates ?? pipeline?.stages[0]?.name ?? null,
     metAt: p.met_at,
     state: p.of?.state ?? null,
     url: `${baseUrl}/#${p.prerequisite}`,
@@ -887,14 +893,14 @@ export function prView(link: PrLinkRow): PrView {
   };
 }
 
-/** `gated` is what an unmet Prerequisite waits on, or null when none does. */
+/** `gated` is what the Ticket waits on at its Stage, or null when it is not Gated. */
 function displayState(ticket: TicketRow, links: PrLinkRow[], stage: Stage | null, latest: SessionRow | null, queue: number | null, rounds: number, takenOver = false, check: ArtifactCheck | null = null, start: string | null = null, gated: string | null = null): { state: DisplayState; why: string } {
   const human = stage?.kind === "runner" && stage.human;
   const name = stage ? stageLabel(stage) : ticket.stage;
   if (ticket.state === "done") return { state: "done", why: "done" };
   if (ticket.state === "abandoned") return { state: "abandoned", why: "abandoned" };
   if (ticket.flagged_at) return { state: "flagged", why: ticket.flag_reason ?? "flagged" };
-  // Gated holds no slot and needs no human: nothing of the first Stage runs until the gate opens.
+  // Gated holds no slot and needs no human: nothing of the Stage runs until the gate opens.
   if (gated) return { state: "gated", why: `waits on ${gated}` };
   if (latest?.ended_at === null && latest.mode === "action") return { state: "running", why: `${latest.stage}, running its command` };
   if (headlessRunning(latest)) return { state: "running", why: latest.round !== null ? `${latest.stage}, Round ${latest.round} of ${rounds}` : `${latest.stage}, run ${latest.ordinal}` };

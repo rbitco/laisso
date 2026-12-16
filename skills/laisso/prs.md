@@ -79,7 +79,7 @@ further to keep stacked Tickets in step.
 
 ## Waiting on another Ticket
 
-`laisso add ... --after <ticket>[@merged|@done|@stage:<name>]` (repeatable; the dashboard's
+`laisso add ... --after <ticket>[@merged|@done|@stage:<name>][@gates:<stage>]` (repeatable; the dashboard's
 Prerequisites field takes the same list) makes the new Ticket's first Stage
 wait on each named Ticket, a **Prerequisite**. `<ticket>` is a tracker
 reference, id or short id. `@merged`, the default, is met once that Ticket has at
@@ -93,21 +93,46 @@ matches nothing, an Abandoned one, one that would make a cycle, and a Stage
 the other Ticket's Pipeline Version does not have (the error lists its
 Stages).
 
-While any Prerequisite is unmet the Ticket is **Gated**: it takes no
+To let earlier Stages run and gate only a later one, end the entry with
+`@gates:<stage>`, a Stage of the new Ticket's own Pipeline:
+
+```sh
+laisso add LASSO-13 --pipeline default --after LASSO-12@gates:implement
+laisso add LASSO-13 --pipeline default --after LASSO-12@stage:review@gates:implement
+```
+
+It gates that Stage and every later one, so a Route that jumps over it still
+waits. `@gates:` goes last, after any threshold. Intake refuses a Stage the
+new Ticket's Pipeline does not have. One Ticket can be named only once, so
+it cannot gate two Stages.
+
+At a Stage an unmet Prerequisite gates, the Ticket is **Gated**: it takes no
 concurrency slot, never queues and runs nothing. Only Abandon works on it;
 every other Trigger answers `Ticket X is Gated: waits on ...`. `laisso status
-<ticket>` lists each Prerequisite under `after:` as met or waiting. Laisso
-rechecks every Tick and starts the first Stage once all are met; a met
-Prerequisite stays met. If the branch has no commits of its own yet, it is
-reset to the fresh tip of its base first.
+<ticket>` lists each Prerequisite under `after:` as met or waiting, with the
+Stage it gates. Laisso rechecks every Tick and starts the Stage once all that
+gate it are met; a met Prerequisite stays met. If the branch has no commits
+of its own yet and its worktree is clean, it is reset to the fresh tip of its
+base first.
 
-A Gated Ticket stays Gated when a Prerequisite is Abandoned; its why line
-says so. Abandon it, or intake it again without that `--after`.
+A branch that already has commits, or a worktree with uncommitted or untracked
+files, as when an earlier Stage left some, is left as it is, and so is one
+whose Prerequisite was met before the Ticket got to the gated Stage. An agent in that Stage that needs the other Ticket's
+work fetches and merges `$LAISSO_BASE` itself.
+
+If a Prerequisite is Abandoned before it is met, the Ticket is Flagged
+`prerequisite.abandoned` (see [flags.md](flags.md)): at once if it is Gated
+on it, else when it arrives at the gated Stage. Clearing the Flag waives
+that Prerequisite.
+
+While a Prerequisite that gates a named Stage is unmet, the Ticket cannot be
+upgraded to a Pipeline Version without that Stage.
 
 If the other Ticket is upgraded to a Pipeline Version without the named Stage
 before the Prerequisite is met, the waiting Ticket is Flagged
-`prerequisite.stage_missing` (see [flags.md](flags.md)). The Gate passes over
-it while Flagged. Retry (shown as Clear Flag) clears the Flag and leaves it
+`prerequisite.stage_missing` in the same way. The Gate passes over
+it while Flagged; if a second Prerequisite loses its Stage meanwhile, the
+Flag's detail names both. Retry (shown as Clear Flag) clears the Flag and leaves it
 Gated: it then opens when the other Ticket is done, or is upgraded to a
 Version that has the Stage again and reaches it. Otherwise Abandon it. A
 later upgrade to another Version that also lacks the Stage does not Flag it

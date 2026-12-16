@@ -102,23 +102,28 @@ _Avoid_: pending, waiting, blocked, backlogged
 **Prerequisite**:
 Another Ticket that must reach a named point before this Ticket may start
 one of its Stages: a Stage of the other Ticket's Pipeline, done, or with
-every Owned PR merged. It gates the first Stage unless it names a later
-one, so earlier Stages can run against work still under way. Once met, a
-Prerequisite stays met, even if either Ticket later Routes backward. A
-Stage threshold (`--after LASSO-12@stage:review`) is met once the other
-Ticket is at that Stage or past it in its pinned Pipeline Version, or done;
-an upgrade that removes that Stage before it is met Flags the Tickets it
-gates. A Prerequisite that is Abandoned Flags the Tickets that need it. Clearing
-that Flag waives it.
+every Owned PR merged. It gates the first Stage unless it names a later one
+(`--after LASSO-12@gates:implement`), so earlier Stages can run against work
+still under way; it gates every Stage after that one too, so a Route or a
+send that jumps over it is still Gated. Once met, a Prerequisite stays met,
+even if either Ticket later Routes backward. A Stage threshold (`--after
+LASSO-12@stage:review`) is met once the other Ticket is at that Stage or
+past it in its pinned Pipeline Version, or done; an upgrade that removes
+that Stage before it is met Flags the Tickets Gated on it. A Prerequisite
+that is Abandoned Flags them too, and clearing that Flag waives it. A Ticket
+that has not reached the gated Stage is Flagged only when it does.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:
-The displayed state of a Ticket whose next Stage waits on a Prerequisite
-not yet met. It holds no slot and needs no human; Laisso rechecks each
-Tick and starts the Stage once every Prerequisite on it is met. A Gated
-Ticket can also be Flagged, when an upgrade of the other Ticket removes
-the Stage a Prerequisite names; the Tick passes it over until a human
-clears the Flag, and it stays Gated after.
+The displayed state of a Ticket that has arrived at a Stage a Prerequisite
+not yet met gates. Before that Stage it runs as any Ticket does, and one
+holding for Start shows Holding until Start. It holds no slot and needs no
+human; Laisso rechecks each Tick and starts the Stage once every
+Prerequisite on it is met. A Gated Ticket can also be Flagged, when a
+Prerequisite is Abandoned or an upgrade of the other Ticket removes the Stage
+it names; the Tick passes it over until a human clears the Flag. Clearing it
+waives an Abandoned Prerequisite; the Ticket stays Gated on any other not
+yet met.
 _Avoid_: blocked, waiting, pending, held
 
 **Ledger**:
