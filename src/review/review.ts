@@ -131,11 +131,12 @@ export class Review {
       const ref = link.role === "owned" && link.state !== "MERGED" ? parsePrUrl(link.url) : null;
       if (ref) read.push({ link, ref, facts: await this.withoutIgnored(ticket, own, await prs.facts(ref)) });
     }
-    // The fetch took a while: a human may have started a Round meanwhile, which moved a watermark. Then this poll is stale.
+    // The fetch took a while: a human may have started a Round meanwhile, which moved a watermark, or an upgrade may
+    // have put the Stage past an unmet Prerequisite's gate (LASSO-276). Then this poll is stale; the next one reads again.
     const now = tickets.get(ticket.id);
     const live = links.links(ticket.id);
     const moved = read.some(({ link }) => live.find((l) => l.url === link.url)?.feedback_watermark !== link.feedback_watermark);
-    if (!now || now.state !== "active" || moved || sessions.running(ticket.id).some((s) => s.mode === "headless")) return changes;
+    if (!now || now.state !== "active" || moved || progress.gated(now) || sessions.running(ticket.id).some((s) => s.mode === "headless")) return changes;
     ticket = now;
     const stageRows = feedback.forStage(ticket.id, stage.name);
     const polled = read.map(({ ref, facts, link: was }) => {
@@ -186,8 +187,9 @@ export class Review {
       const visit = visits.current(ticket.id);
       const verdict = await this.endCheck(ticket, stage, merged);
       // A send meanwhile, even back to this Stage, opens a new Visit: the result stays on the old one and moves nothing.
+      // Nor does it move a Ticket an upgrade meanwhile put past an unmet Prerequisite's gate: the check runs again once it opens.
       const fresh = tickets.get(ticket.id);
-      if (!fresh || fresh.state !== "active" || !visit || visits.current(ticket.id)?.id !== visit.id || sessions.running(ticket.id).some((s) => s.mode === "headless")) return changes;
+      if (!fresh || fresh.state !== "active" || progress.gated(fresh) || !visit || visits.current(ticket.id)?.id !== visit.id || sessions.running(ticket.id).some((s) => s.mode === "headless")) return changes;
       if (verdict === "advance") {
         await progress.advance(fresh);
         changes.push({ ticket: ticket.id, summary: `${stage.artifact} met; ${stage.name} finished` });
