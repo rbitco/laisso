@@ -5,7 +5,7 @@ import path from "node:path";
 import { Store } from "../src/store/store.ts";
 import { Tickets, type NewTicket } from "../src/store/tickets.ts";
 import { Prerequisites } from "../src/store/prerequisites.ts";
-import { afterList, gateable, gatesAt, gatingAt, isMet, parseAfter, reachedOf, thresholdLabel, waitsOn } from "../src/intake/prerequisites.ts";
+import { afterList, gateable, gateRefusal, gatesAt, gatingAt, isMet, matchPrerequisite, parseAfter, reachedOf, thresholdLabel, waitsOn } from "../src/intake/prerequisites.ts";
 
 // Prerequisites (LASSO-263): the store, and the pure rules Intake and the Gate share.
 const dirs: string[] = [];
@@ -279,5 +279,65 @@ describe("the Prerequisites store", () => {
     for (const id of ["A", "C"]) tickets.insert(ticket(id));
     expect(() => prerequisites.add("C", [{ prerequisite: "A", threshold: "stage", stage: null, gates: null, met_at: null }])).toThrow(/CHECK/);
     expect(() => prerequisites.add("C", [{ prerequisite: "A", threshold: "merged", stage: "review", gates: null, met_at: null }])).toThrow(/CHECK/);
+  });
+
+  it("puts a Prerequisite after Intake: inserts, replaces an unmet row, leaves a met one alone (LASSO-268)", async () => {
+    const { tickets, prerequisites, changed } = await open();
+    for (const id of ["A", "B", "C"]) tickets.insert(ticket(id));
+    changed.length = 0;
+    expect(prerequisites.put("C", { prerequisite: "A", threshold: "merged", stage: null, gates: null, met_at: null })).toBe("added");
+    expect(changed).toEqual(["C"]);
+    expect(prerequisites.put("C", { prerequisite: "A", threshold: "stage", stage: "review", gates: "implement", met_at: null })).toBe("replaced");
+    expect(prerequisites.forTicket("C").map((r) => [r.prerequisite, r.threshold, r.stage, r.gates, r.met_at])).toEqual([["A", "stage", "review", "implement", null]]);
+    prerequisites.add("C", [{ prerequisite: "B", threshold: "done", stage: null, gates: null, met_at: "2026-12-14T10:00:00Z" }]);
+    changed.length = 0;
+    expect(prerequisites.put("C", { prerequisite: "B", threshold: "merged", stage: null, gates: null, met_at: null })).toBeNull();
+    expect(changed).toEqual([]);
+    expect(prerequisites.forTicket("C").find((r) => r.prerequisite === "B")).toMatchObject({ threshold: "done", met_at: "2026-12-14T10:00:00Z" });
+  });
+});
+
+describe("gateRefusal (LASSO-268)", () => {
+  const stages = ["plan", "implement", "ship"];
+  const check = (at: string, started: boolean, gates: string | null, entry = "LASSO-12@done") => gateRefusal({ stages, at, started, gates, entry, ticket: "LASSO-13" });
+
+  it("allows a later Stage, and the current one before it starts", () => {
+    expect(check("plan", true, "implement")).toBeNull();
+    expect(check("plan", false, null)).toBeNull();
+    expect(check("implement", false, "implement")).toBeNull();
+  });
+
+  it("refuses the current Stage once started, naming the next Stage with the threshold kept", () => {
+    expect(check("plan", true, null)).toBe("LASSO-12@done: plan has started on LASSO-13, so it can't wait now; name a later Stage, as in LASSO-12@done@gates:implement");
+    expect(check("implement", true, "implement", "LASSO-12@gates:implement")).toBe("LASSO-12@gates:implement: implement has started on LASSO-13, so it can't wait now; name a later Stage, as in LASSO-12@gates:ship");
+  });
+
+  it("refuses a Stage before the current one, started or not", () => {
+    expect(check("implement", false, "plan")).toBe("LASSO-12@done: LASSO-13 is already past plan, so it can't wait there; name a later Stage, as in LASSO-12@done@gates:ship");
+    expect(check("implement", false, null)).toMatch(/already past plan/);
+  });
+
+  it("says when there is no later Stage", () => {
+    expect(check("ship", true, "ship")).toBe("LASSO-12@done: ship has started on LASSO-13, so it can't wait now; LASSO-13 has no later Stage to gate");
+  });
+
+  it("leaves a Stage the Version lacks to the other checks", () => {
+    expect(check("plan", true, "gone")).toBeNull();
+  });
+});
+
+describe("matchPrerequisite (LASSO-268)", () => {
+  const rows = [
+    { prerequisite: "01AAAAAAAAAAAAAAAAAAAAAAAA", of: { reference: "LASSO-12", name: null } },
+    { prerequisite: "01BBBBBBBBBBBBBBBBBBBBBBBB", of: { reference: null, name: "Docs" } },
+    { prerequisite: "01CCCCCCCCCCCCCCCCCCCCCCCC", of: null },
+  ];
+  it("matches by id, reference, name or short id, and nothing else", () => {
+    expect(matchPrerequisite(rows, "01AAAAAAAAAAAAAAAAAAAAAAAA")).toBe(rows[0]);
+    expect(matchPrerequisite(rows, "LASSO-12")).toBe(rows[0]);
+    expect(matchPrerequisite(rows, "Docs")).toBe(rows[1]);
+    expect(matchPrerequisite(rows, "cccccccc")).toBe(rows[2]);
+    expect(matchPrerequisite(rows, "LASSO-99")).toBeNull();
+    expect(matchPrerequisite(rows, "")).toBeNull();
   });
 });

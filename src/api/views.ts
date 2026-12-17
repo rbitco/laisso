@@ -228,7 +228,7 @@ export interface PrerequisiteView {
 
 /** One Ticket with every Stage of its Pipeline and its Sessions, for the detail page. */
 export interface TicketDetail extends TicketView {
-  /** The Ticket's Prerequisites, in the order given at Intake; empty when it has none. */
+  /** The Ticket's Prerequisites, given at Intake or edited since (LASSO-268), oldest first; empty when it has none. */
   prerequisites: PrerequisiteView[];
   /** The latest Session: the pane shows it, running or not. */
   session: SessionView | null;

@@ -15,7 +15,8 @@ import { holdDropped, type Upgrades } from "../store/upgrades.ts";
 import type { CheckRun } from "../artifact/action-check.ts";
 import type { Budgets } from "../budget/budgets.ts";
 import type { PrerequisiteRow, Prerequisites, PrerequisiteWithTicket } from "../store/prerequisites.ts";
-import { gateable, gatingAt, isMet, reachedOf, waitsOn } from "../intake/prerequisites.ts";
+import { gateable, gateRefusal, gatingAt, isMet, reachedOf, waitsOn } from "../intake/prerequisites.ts";
+import type { FoundPrerequisite } from "../intake/intake.ts";
 import { refreshBranch, type Refresh } from "../gate/refresh.ts";
 
 /** What Send to Stage asks for: the target Stage, the human's instructions, and a declared Route to reuse, if any. */
@@ -78,6 +79,8 @@ export interface ProgressDeps {
   teardown: Teardown;
   /** Moves an untouched branch to its base's tip as the gate opens, or a waiver opens it; git unless a test says otherwise. */
   refresh?: Refresh;
+  /** Whether a wait Stage's check is running in the Ticket's worktree now: its Stage has started. */
+  checkRunning?: (ticket: string) => boolean;
 }
 
 /**
@@ -749,6 +752,109 @@ export class Progress {
       this.deps.log.info("prerequisite.waived", { ticket: fresh.id, prerequisite: abandoned.id });
     }
     return { still, ticket: fresh };
+  }
+
+  /**
+   * Whether the Stage the Ticket is at has started on this Visit: a Session of any mode, a check that has run, or one
+   * running now. A Stage that has started can't take a new gate (LASSO-268).
+   */
+  private stageStarted(ticket: TicketRow): boolean {
+    const visit = this.deps.visits.current(ticket.id);
+    if (this.deps.sessions.running(ticket.id).length > 0) return true;
+    if (visit && this.deps.sessions.forTicket(ticket.id).some((s) => s.visit === visit.id)) return true;
+    if (visit && (visit.check_run !== null || visit.check_result !== null)) return true;
+    return this.deps.checkRunning?.(ticket.id) ?? false;
+  }
+
+  /**
+   * Add a Prerequisite to a Ticket after Intake (LASSO-268), or replace the unmet one on the same Ticket. `found` has
+   * passed Intake's checks. Refused on a Ticket that is not active, on one that is already met, for a `@gates:` Stage
+   * the Ticket's Version lacks, and for a Stage it has passed or started: a gate there would freeze it where it is.
+   */
+  async addPrerequisite(ticket: TicketRow, found: FoundPrerequisite): Promise<TicketRow> {
+    this.editable(ticket);
+    const label = ticketLabel(found.of);
+    const existing = this.deps.prerequisites.forTicket(ticket.id).find((row) => row.prerequisite === found.of.id);
+    if (existing?.met_at) throw new TriggerError(`${found.text}: ${label} is already met; remove it first`);
+    const current = this.current(ticket);
+    if ("problem" in current) throw new TriggerError(current.problem);
+    const names = current.pipeline.stages.map((s) => s.name);
+    if (found.gates !== null && !names.includes(found.gates)) throw new TriggerError(`${found.text}: Pipeline ${current.pipeline.name} has no Stage ${found.gates} to gate; it has ${names.join(", ")}`);
+    const refusal = gateRefusal({ stages: names, at: ticket.stage, started: this.stageStarted(ticket), gates: found.gates, entry: found.text, ticket: ticketLabel(ticket) });
+    if (refusal) throw new TriggerError(refusal);
+    const row = { prerequisite: found.of.id, threshold: found.threshold, stage: found.stage, gates: found.gates, met_at: null as string | null };
+    const rest = this.deps.prerequisites.forTicket(ticket.id).filter((r) => r.prerequisite !== found.of.id);
+    return this.editPrerequisites(ticket, [...rest, ...(found.met ? [] : [row])], (fresh, now) => {
+      const did = this.deps.prerequisites.put(fresh.id, { ...row, met_at: found.met ? now : null }, now);
+      this.deps.log.info(did === "replaced" ? "prerequisite.replaced" : "prerequisite.added", { ticket: fresh.id, prerequisite: found.of.id, threshold: found.threshold, stage: found.stage, gates: found.gates, met: found.met });
+    });
+  }
+
+  /** Remove one of a Ticket's own Prerequisites (LASSO-268); the last unmet one that gates it opens its gate. */
+  async removePrerequisite(ticket: TicketRow, prerequisite: string): Promise<TicketRow> {
+    this.editable(ticket);
+    const rest = this.deps.prerequisites.forTicket(ticket.id).filter((r) => r.prerequisite !== prerequisite);
+    return this.editPrerequisites(ticket, rest, (fresh) => {
+      if (this.deps.prerequisites.remove(fresh.id, prerequisite)) this.deps.log.info("prerequisite.removed", { ticket: fresh.id, prerequisite });
+    });
+  }
+
+  /** Only an active Ticket's Prerequisites change. */
+  private editable(ticket: TicketRow): void {
+    if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticketLabel(ticket)} is ${ticket.state}; its Prerequisites can't change`);
+  }
+
+  /**
+   * One edit of a Ticket's Prerequisites, `after` being its rows as they would be. An edit that opens the gate first
+   * brings the untouched branch up to its base, as the Gate does, and is refused whole if the Ticket moved meanwhile.
+   * Then `write` runs, and the Ticket follows: an opened gate enters the Stage (a human Stage's notice goes now, the
+   * Tick starts the rest), one that just became Gated leaves the queue, and a `prerequisite.*` Flag is cleared or
+   * rewritten to match what still can't be met.
+   */
+  private async editPrerequisites(ticket: TicketRow, after: Array<Pick<PrerequisiteRow, "gates" | "met_at">>, write: (fresh: TicketRow, now: string) => void): Promise<TicketRow> {
+    const wasGated = this.gated(ticket);
+    const current = this.current(ticket);
+    const stages = "problem" in current ? null : current.pipeline.stages.map((s) => s.name);
+    const gatedAfter = gateable(ticket) && gatingAt(after, stages, ticket.stage).length > 0;
+    let fresh = ticket;
+    if (wasGated && !gatedAfter) {
+      await this.refreshed(ticket);
+      fresh = this.unchanged(ticket);
+    }
+    const now = new Date().toISOString();
+    write(fresh, now);
+    let edited = this.deps.tickets.get(fresh.id)!;
+    if (isPrerequisiteFlag(edited.flag_reason)) edited = this.reflag(edited, now);
+    const gatedNow = this.gated(edited);
+    if (!edited.flagged_at && wasGated && !gatedNow && !("problem" in current)) {
+      this.deps.log.info("gate.opened", { ticket: edited.id, stage: current.stage.name });
+      if (!fresh.flagged_at) edited = this.deps.tickets.update(edited.id, { unflagged_at: now });
+      this.entered(edited, current.stage);
+    } else if (!edited.flagged_at && !wasGated && gatedNow && !("problem" in current)) {
+      edited = this.deps.tickets.update(edited.id, { runnable_since: null });
+      this.arrivedGated(edited, current.stage);
+    }
+    this.deps.mirror.pushSoon(edited.id);
+    return this.deps.tickets.get(edited.id)!;
+  }
+
+  /**
+   * A `prerequisite.*` Flag after an edit of the Prerequisites: kept while one gating the Ticket still can't be met,
+   * its detail (and reason, Abandoned first) rewritten to name what is left; cleared once none is.
+   */
+  private reflag(ticket: TicketRow, now: string): TicketRow {
+    const abandoned = this.abandonedPrerequisites(ticket);
+    const missing = abandoned.length ? [] : this.missingStages(ticket);
+    if (!abandoned.length && !missing.length) {
+      const cleared = this.deps.tickets.update(ticket.id, unflagPatch(ticket, now));
+      this.deps.log.info("ticket.unflagged", { ticket: ticket.id, exit: "prerequisites", reason: ticket.flag_reason });
+      if (this.gated(cleared)) this.deps.log.info("ticket.gated", { ticket: ticket.id, exit: "prerequisites", waits_on: this.waitsOn(cleared) });
+      return cleared;
+    }
+    const reason = abandoned.length ? ABANDONED_REASON : STAGE_MISSING_REASON;
+    const detail = abandoned.length ? abandonedDetail(abandoned) : missing.join("; ");
+    if (reason === ticket.flag_reason && detail === ticket.flag_detail) return ticket;
+    return this.deps.tickets.update(ticket.id, { flag_reason: reason, flag_detail: detail });
   }
 
   /**

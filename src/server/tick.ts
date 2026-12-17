@@ -21,7 +21,7 @@ export interface TickStatus {
  * What started a tick; the log records it. A Session ending kicks one so the next Stage starts at once, and so does
  * linking or unlinking a PR, and a Ticket's work that outlasted its tick and changed something (LASSO-203).
  */
-export type Trigger = "timer" | "check-now" | "startup" | "start" | "session-end" | "pr-link" | "late-work";
+export type Trigger = "timer" | "check-now" | "startup" | "start" | "session-end" | "pr-link" | "late-work" | "prerequisites";
 
 /**
  * The global tick: the one clock Laisso runs on. Every poll of a PR, every

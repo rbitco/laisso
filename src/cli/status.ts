@@ -85,7 +85,7 @@ function renderDetail(t: TicketDetail): string {
 }
 
 /** The Ticket's Prerequisites, one line each with its threshold, whether it is met, and the Stage it gates; nothing when it has none. */
-function prerequisiteBlock(t: TicketDetail): string[] {
+export function prerequisiteBlock(t: TicketDetail): string[] {
   if (!t.prerequisites?.length) return [];
   const met = (p: TicketDetail["prerequisites"][number]) => (p.metAt ? `met ${p.metAt}` : p.state === "abandoned" ? "waiting; Abandoned" : "waiting");
   return ["after:", ...t.prerequisites.map((p) => `  ${p.label}  ${p.thresholdLabel.padEnd(6)}  ${met(p)}${p.gates ? `  gates ${p.gates}` : ""}`)];

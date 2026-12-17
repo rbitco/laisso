@@ -36,6 +36,8 @@ export interface TerminalDeps {
   env?: NodeJS.ProcessEnv;
   /** Whether the Ticket's Target Branch is being changed; no terminal opens on it meanwhile. */
   busy?: (ticket: string) => boolean;
+  /** Whether the Ticket is Gated now: a Prerequisite added while the terminal was being resolved opens none (LASSO-268). */
+  gated?: (ticket: string) => boolean;
 }
 
 /** A headless Session a terminal takes over: `stop` ends it first when it still runs, then the terminal re-enters its session. */
@@ -66,6 +68,8 @@ export class Terminal {
     const { config, profile, adapter } = await this.resolve(ticket, pipeline, stage);
     if (this.deps.busy?.(ticket.id)) throw new TerminalError(`Ticket ${ticketLabel(ticket)}'s Target Branch is being changed; try again`);
     let held = sessions.running(ticket.id).find((s) => s.mode === "terminal" && s.stage === stage.name) ?? null;
+    // Only a Stage nothing has started on can be gated after Intake, so only a fresh Session is checked.
+    if (!held && !takeOver && this.deps.gated?.(ticket.id)) throw new TerminalError(`Ticket ${ticketLabel(ticket)} is Gated; ${stage.name} waits for its Prerequisites`);
     // A held Session on another Runner (an override or a config edit moved the Stage) cannot be re-entered in this
     // one: it ends, and a fresh Session opens, as a Retry would. The Resume exit refuses instead (Exits).
     const was = held && (held.opened_at != null || held.runner_session_id != null) ? runnerOf(held) : null;

@@ -49,6 +49,23 @@ export class Prerequisites {
     for (const row of rows) insert.run(ticket, row.prerequisite, row.threshold, row.stage, row.gates, row.met_at, now);
   }
 
+  /**
+   * Add one Prerequisite after Intake (LASSO-268), or replace the one on the same Ticket while it is unmet: its
+   * threshold, Stage and gated Stage change in one write, so its gate never opens in between. A met one is left as it
+   * is, since a met Prerequisite never re-gates. Says which it did; null when the row was met and nothing changed.
+   */
+  put(ticket: string, row: NewPrerequisite, now: string = new Date().toISOString()): "added" | "replaced" | null {
+    const existing = this.db.prepare(`SELECT met_at FROM prerequisites WHERE ticket = ? AND prerequisite = ?`).get(ticket, row.prerequisite) as { met_at: string | null } | undefined;
+    if (existing && existing.met_at !== null) return null;
+    if (existing) {
+      this.db
+        .prepare(`UPDATE prerequisites SET threshold = ?, stage = ?, gates = ?, met_at = ? WHERE ticket = ? AND prerequisite = ? AND met_at IS NULL`)
+        .run(row.threshold, row.stage, row.gates, row.met_at, ticket, row.prerequisite);
+    } else this.add(ticket, [row], now);
+    this.changed(ticket);
+    return existing ? "replaced" : "added";
+  }
+
   /** The Ticket's Prerequisites, in the order they were given. */
   forTicket(ticket: string): PrerequisiteRow[] {
     return this.db.prepare(`SELECT * FROM prerequisites WHERE ticket = ? ORDER BY created_at, rowid`).all(ticket) as unknown as PrerequisiteRow[];

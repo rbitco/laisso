@@ -48,6 +48,42 @@ export interface FoundPrerequisite {
   text: string;
 }
 
+/**
+ * One Prerequisite as written (`LASSO-12@done@gates:implement`), found: refused when it does not parse, no Ticket
+ * matches, the Ticket is Abandoned, it is `ticket` itself or would close a loop of Prerequisites back to it, or its
+ * threshold Stage is not in the other Ticket's pinned Version. `ticket` is null for one not made yet. Refusals start
+ * with `prefix` and the entry: `--after X` at Intake, the bare entry for an edit.
+ */
+export function findPrerequisite(text: string, ticket: string | null, deps: Pick<IntakeDeps, "tickets" | "links" | "prerequisites" | "visits" | "versions" | "home">, prefix = "--after "): FoundPrerequisite {
+  const { tickets, links, prerequisites, visits, versions, home } = deps;
+  const entry = text.trim();
+  const spec = parseAfter(text, prefix);
+  if ("problem" in spec) throw new IntakeError(spec.problem);
+  const of = tickets.find(spec.key);
+  if (!of) throw new IntakeError(`${prefix}${entry}: no Ticket matches ${spec.key}`);
+  const label = ticketLabel(of);
+  if (of.state === "abandoned") throw new IntakeError(`${prefix}${entry}: ${label} is Abandoned`);
+  if (of.id === ticket) throw new IntakeError(`${prefix}${entry}: a Ticket can't wait on itself`);
+  if (ticket !== null && prerequisites.wouldCycle(ticket, of.id)) throw new IntakeError(`${prefix}${entry}: ${label} already waits on this Ticket`);
+  const base = { of, gates: spec.gates ?? null, text: entry };
+  if (spec.threshold !== "stage") return { ...base, threshold: spec.threshold, stage: null, met: isMet(of, spec.threshold, links.links(of.id)) };
+  let pipeline: Pipeline;
+  try {
+    pipeline = versions.forTicket(of, home.pipelinesDir);
+  } catch (error) {
+    if (error instanceof PipelineError) throw new IntakeError(`${prefix}${entry}: ${label}'s Pipeline cannot be read: ${error.message}`);
+    throw error;
+  }
+  const stage = spec.stage!;
+  const names = pipeline.stages.map((s) => s.name);
+  if (!names.includes(stage)) {
+    const version = of.pipeline_version === null ? pipeline.name : `${pipeline.name} v${of.pipeline_version}`;
+    throw new IntakeError(`${prefix}${entry}: ${label}'s Pipeline (${version}) has no Stage ${stage}; it has ${names.join(", ")}`);
+  }
+  const reached = reachedOf(of, pipeline, visits.forTicket(of.id));
+  return { ...base, threshold: "stage", stage, met: isMet(of, "stage", links.links(of.id), stage, reached) };
+}
+
 export interface Admitted {
   ticket: TicketRow;
   /** The branch already existed locally or on origin and was checked out rather than created. */
@@ -239,39 +275,18 @@ export class Intake {
    * The Stage it gates is only read here; `admit` checks it against the new Ticket's Pipeline.
    */
   private findPrerequisites(after: string[], ticket: string | null): FoundPrerequisite[] {
-    const { tickets, links, prerequisites, visits, versions, home } = this.deps;
     const found: FoundPrerequisite[] = [];
     for (const text of after) {
-      const spec = parseAfter(text);
-      if ("problem" in spec) throw new IntakeError(spec.problem);
-      const of = tickets.find(spec.key);
-      if (!of) throw new IntakeError(`--after ${text.trim()}: no Ticket matches ${spec.key}`);
-      const label = ticketLabel(of);
-      if (of.state === "abandoned") throw new IntakeError(`--after ${text.trim()}: ${label} is Abandoned`);
-      if (found.some((f) => f.of.id === of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} is already a Prerequisite`);
-      if (ticket !== null && prerequisites.wouldCycle(ticket, of.id)) throw new IntakeError(`--after ${text.trim()}: ${label} already waits on this Ticket`);
-      const entry = { of, gates: spec.gates ?? null, text: text.trim() };
-      if (spec.threshold !== "stage") {
-        found.push({ ...entry, threshold: spec.threshold, stage: null, met: isMet(of, spec.threshold, links.links(of.id)) });
-        continue;
-      }
-      let pipeline: Pipeline;
-      try {
-        pipeline = versions.forTicket(of, home.pipelinesDir);
-      } catch (error) {
-        if (error instanceof PipelineError) throw new IntakeError(`--after ${text.trim()}: ${label}'s Pipeline cannot be read: ${error.message}`);
-        throw error;
-      }
-      const stage = spec.stage!;
-      const names = pipeline.stages.map((s) => s.name);
-      if (!names.includes(stage)) {
-        const version = of.pipeline_version === null ? pipeline.name : `${pipeline.name} v${of.pipeline_version}`;
-        throw new IntakeError(`--after ${text.trim()}: ${label}'s Pipeline (${version}) has no Stage ${stage}; it has ${names.join(", ")}`);
-      }
-      const reached = reachedOf(of, pipeline, visits.forTicket(of.id));
-      found.push({ ...entry, threshold: "stage", stage, met: isMet(of, "stage", links.links(of.id), stage, reached) });
+      const p = findPrerequisite(text, ticket, this.deps);
+      if (found.some((f) => f.of.id === p.of.id)) throw new IntakeError(`--after ${p.text}: ${ticketLabel(p.of)} is already a Prerequisite`);
+      found.push(p);
     }
     return found;
+  }
+
+  /** One Prerequisite of an existing Ticket, as `laisso after` and the dashboard add it: the entry alone names it in a refusal. */
+  findPrerequisite(text: string, ticket: string): FoundPrerequisite {
+    return findPrerequisite(text, ticket, this.deps, "");
   }
 
   /** The first Referenced PR in the Ticket's own repo, whose head a new branch starts at; undefined when there is none. */

@@ -22,37 +22,82 @@ const GATES = /@gates(?=[:@]|$)/;
  * unknown threshold, a bad Stage name or a missing Ticket is a problem; a bare `@review`
  * is asked about.
  */
-export function parseAfter(text: string): AfterSpec | { problem: string } {
+export function parseAfter(text: string, prefix = "--after "): AfterSpec | { problem: string } {
   const value = text.trim();
   const last = value.lastIndexOf("@");
   const suffix = last < 0 ? "" : value.slice(last);
   const named = GATES.test(suffix) ? suffix.slice("@gates:".length).trim() : null;
   const rest = named === null ? value : value.slice(0, last);
-  if (GATES.test(rest)) return { problem: `--after ${value}: @gates:<stage> goes last, once, as in LASSO-12@done@gates:implement` };
-  if (named === null) return parseThreshold(value, value);
-  if (!named) return { problem: `--after ${value}: @gates: needs a Stage name, as in @gates:implement` };
-  if (!STAGE_NAME.test(named)) return { problem: `--after ${value}: ${notStageName(named)}` };
-  const spec = parseThreshold(rest, value);
+  if (GATES.test(rest)) return { problem: `${prefix}${value}: @gates:<stage> goes last, once, as in LASSO-12@done@gates:implement` };
+  if (named === null) return parseThreshold(value, value, prefix);
+  if (!named) return { problem: `${prefix}${value}: @gates: needs a Stage name, as in @gates:implement` };
+  if (!STAGE_NAME.test(named)) return { problem: `${prefix}${value}: ${notStageName(named)}` };
+  const spec = parseThreshold(rest, value, prefix);
   return "problem" in spec ? spec : { ...spec, gates: named };
 }
 
 const notStageName = (name: string) => `${name} is not a Stage name; Stage names are lowercase letters, digits, and hyphens`;
 
 /** The Ticket and threshold of an `--after` with any `@gates:` taken off; `whole` is the entry as written, for the problem. */
-function parseThreshold(value: string, whole: string): AfterSpec | { problem: string } {
+function parseThreshold(value: string, whole: string, prefix: string): AfterSpec | { problem: string } {
   const at = value.lastIndexOf("@");
   const key = (at < 0 ? value : value.slice(0, at)).trim();
   const threshold = at < 0 ? "merged" : value.slice(at + 1).trim();
-  if (!key) return { problem: `--after ${whole || '""'} names no Ticket` };
+  if (!key) return { problem: `${prefix}${whole || '""'} names no Ticket` };
   if (threshold === "merged" || threshold === "done") return { key, threshold };
   if (threshold.startsWith("stage:")) {
     const stage = threshold.slice("stage:".length).trim();
-    if (!stage) return { problem: `--after ${whole}: @stage: needs a Stage name, as in @stage:review` };
-    if (!STAGE_NAME.test(stage)) return { problem: `--after ${whole}: ${notStageName(stage)}` };
+    if (!stage) return { problem: `${prefix}${whole}: @stage: needs a Stage name, as in @stage:review` };
+    if (!STAGE_NAME.test(stage)) return { problem: `${prefix}${whole}: ${notStageName(stage)}` };
     return { key, threshold: "stage", stage };
   }
   const hint = STAGE_NAME.test(threshold) ? `; did you mean @stage:${threshold}?` : "";
-  return { problem: `--after ${whole}: the threshold must be @merged, @done or @stage:<name>, not @${threshold}${hint}` };
+  return { problem: `${prefix}${whole}: the threshold must be @merged, @done or @stage:<name>, not @${threshold}${hint}` };
+}
+
+/** What a Prerequisite added after Intake would gate, against where its Ticket is (LASSO-268). */
+export interface GateCheck {
+  /** The waiting Ticket's Stages in order, from its pinned Version. */
+  stages: string[];
+  /** The Stage it is at. */
+  at: string;
+  /** Whether that Stage has started on this Visit: a Session, or a check run or running. */
+  started: boolean;
+  /** The Stage named by `@gates:`; null for the first. */
+  gates: string | null;
+  /** The entry as the human wrote it, to name in the refusal and build the hint from. */
+  entry: string;
+  /** The waiting Ticket, as people read it. */
+  ticket: string;
+}
+
+/**
+ * Why a Prerequisite can't gate the Stage it names, or null when it can. A gate shuts its Stage and every later one,
+ * so one on a Stage the Ticket has passed, or on the current Stage once it has started, would freeze the Ticket where
+ * it is. The hint names the Stage after the current one, keeping the threshold as written.
+ */
+export function gateRefusal(check: GateCheck): string | null {
+  const gate = check.gates ?? check.stages[0];
+  if (gate === undefined) return null;
+  const gi = check.stages.indexOf(gate);
+  const here = check.stages.indexOf(check.at);
+  if (gi < 0 || here < 0 || gi > here || (gi === here && !check.started)) return null;
+  const entry = check.entry.trim();
+  const why = gi === here ? `${gate} has started on ${check.ticket}, so it can't wait now` : `${check.ticket} is already past ${gate}, so it can't wait there`;
+  const next = check.stages[here + 1];
+  const base = entry.replace(/@gates:[^@]*$/, "");
+  const hint = next ? `name a later Stage, as in ${base}@gates:${next}` : `${check.ticket} has no later Stage to gate`;
+  return `${entry}: ${why}; ${hint}`;
+}
+
+/** The one of a Ticket's own Prerequisites `key` names, by id, short id or reference; the Ticket it waits on may since have been Abandoned and taken in again. */
+export function matchPrerequisite<Row extends Pick<PrerequisiteRow, "prerequisite"> & { of: Pick<TicketRow, "reference" | "name"> | null }>(rows: Row[], key: string): Row | null {
+  const k = key.trim();
+  if (!k) return null;
+  const exact = rows.find((r) => r.prerequisite === k || (r.of?.reference ?? null) === k || (r.of?.name ?? null) === k);
+  if (exact) return exact;
+  const short = rows.filter((r) => r.prerequisite.endsWith(k.toUpperCase()));
+  return short.length === 1 ? short[0]! : null;
 }
 
 /** How a threshold is shown everywhere: `merged`, `done`, or `stage review`. */
