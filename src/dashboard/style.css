@@ -665,6 +665,10 @@ button.quiet { background: transparent; }
 .tpr .what a:hover { text-decoration: underline; }
 .tpr .sub { display: block; font-size: 12px; color: var(--muted); }
 .tpr .state { font-size: 12px; white-space: nowrap; }
+/* A Prerequisite row carries Remove on an active Ticket (LASSO-268); a refusal takes the row's full width under it. */
+[data-role="prerequisites"] .tpr { grid-template-columns: 6.5em minmax(0, 1fr) auto auto; }
+.tpr .refusal { grid-column: 1 / -1; color: var(--crit); font-size: 12px; }
+[data-role="prerequisites"] [data-role="add-prerequisite"], [data-role="prerequisites"] .name-editor { margin-top: 8px; }
 .tpr .state.good { color: var(--good); }
 .tpr .state.crit { color: var(--crit); }
 .tpr .state.run { color: var(--run); }

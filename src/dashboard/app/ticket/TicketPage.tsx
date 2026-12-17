@@ -247,7 +247,7 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
         </div>
         <div className="stack">
           {arc && <RouteRecords ticket={t} arc={arc} onClose={() => setArc(null)} />}
-          <Prerequisites ticket={t} />
+          <Prerequisites ticket={t} refresh={refresh} />
           <PrPanel ticket={t} />
           <div className="panel">
             <h3>Budget</h3>
@@ -264,10 +264,13 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
 
 /**
  * The Tickets this one waits on (LASSO-263): each with its threshold, the Stage it gates, and whether it is met. A met one
- * stays met; an unmet one whose Ticket was Abandoned says so, since it will never be met.
+ * stays met; an unmet one whose Ticket was Abandoned says so, since it will never be met. On an active Ticket the panel
+ * shows even with none, to add one (LASSO-268); each row can be removed. A done or Abandoned Ticket's list is read-only.
  */
-function Prerequisites({ ticket: t }: { ticket: TicketDetail }) {
-  if (!t.prerequisites.length) return null;
+function Prerequisites({ ticket: t, refresh }: { ticket: TicketDetail; refresh: () => Promise<void> }) {
+  const [adding, setAdding] = useState(false);
+  const active = t.state === "active";
+  if (!t.prerequisites.length && !active) return null;
   return (
     <div className="panel" data-role="prerequisites">
       <h3>Prerequisites</h3>
@@ -282,10 +285,98 @@ function Prerequisites({ ticket: t }: { ticket: TicketDetail }) {
             <span className={"state " + (p.metAt ? "good" : p.state === "abandoned" ? "crit" : "")}>
               {p.metAt ? "met " + relative(p.metAt) : p.state === "abandoned" ? "waiting; Abandoned" : "waiting"}
             </span>
+            {active && <RemovePrerequisite ticket={t} prerequisite={p.id} refresh={refresh} />}
           </div>
         ))}
       </div>
+      {active &&
+        (adding ? (
+          <PrerequisiteEditor ticket={t} done={() => setAdding(false)} refresh={refresh} />
+        ) : (
+          <button type="button" className="sm" data-role="add-prerequisite" onClick={() => setAdding(true)}>
+            Add Prerequisite
+          </button>
+        ))}
     </div>
+  );
+}
+
+/**
+ * One Prerequisite to add, written as Intake's field takes it: Enter or Save adds it (or replaces the unmet one on the
+ * same Ticket), Escape or Cancel leaves it. A refusal is shown under the field, which stays open to try another.
+ */
+function PrerequisiteEditor({ ticket: t, done, refresh }: { ticket: TicketDetail; done: () => void; refresh: () => Promise<void> }) {
+  const [value, setValue] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (!value.trim()) return;
+    setSaving(true);
+    setRefusal(null);
+    try {
+      await api(`/api/tickets/${t.id}/prerequisites`, { method: "POST", body: JSON.stringify({ after: value.trim() }) });
+      await refresh();
+      done();
+    } catch (error) {
+      setRefusal(message(error));
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="name-editor" data-role="prerequisite-editor" onSubmit={save} onKeyDown={(ev) => ev.key === "Escape" && done()}>
+      <input aria-label="Prerequisite" autoFocus value={value} disabled={saving} placeholder="LASSO-12@done@gates:implement" onChange={(ev) => setValue(ev.target.value)} />
+      <button type="submit" className={"sm primary" + (saving ? " busy" : "")} disabled={saving}>
+        Save
+      </button>
+      <button type="button" className="sm" disabled={saving} onClick={done}>
+        Cancel
+      </button>
+      {refusal && (
+        <span className="refusal" role="alert" data-role="prerequisite-refusal">
+          {refusal}
+        </span>
+      )}
+    </form>
+  );
+}
+
+/** Remove asks for a second click within four seconds, since removing the last unmet one can start a Stage. A refusal shows beside it. */
+function RemovePrerequisite({ ticket: t, prerequisite, refresh }: { ticket: TicketDetail; prerequisite: string; refresh: () => Promise<void> }) {
+  const [armed, setArmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const disarm = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(disarm.current), []);
+  const click = async () => {
+    if (!armed) {
+      setArmed(true);
+      disarm.current = setTimeout(() => setArmed(false), 4000);
+      return;
+    }
+    clearTimeout(disarm.current);
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await api(`/api/tickets/${t.id}/prerequisites`, { method: "DELETE", body: JSON.stringify({ prerequisite }) });
+      await refresh();
+    } catch (error) {
+      setRefusal(message(error));
+      setBusy(false);
+      setArmed(false);
+    }
+  };
+  return (
+    <>
+      <button type="button" className={"sm" + (busy ? " busy" : "")} data-role="remove-prerequisite" disabled={busy} onClick={() => void click()}>
+        {armed ? "Click again to remove" : "Remove"}
+      </button>
+      {refusal && (
+        <span className="refusal" role="alert" data-role="prerequisite-refusal">
+          {refusal}
+        </span>
+      )}
+    </>
   );
 }
 

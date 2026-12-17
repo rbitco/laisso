@@ -248,7 +248,56 @@ describe("a Ticket's page", () => {
     expect(rows[0]!.querySelector("a")!.getAttribute("href")).toBe("#B");
     cleanup();
     await showPage("B");
+    expect(document.querySelectorAll('[data-role="prerequisite"]')).toHaveLength(0);
+  });
+
+  it("shows Add Prerequisite on an active Ticket with none, and nothing on a done one with none (LASSO-268)", async () => {
+    fakeLaisso([ticket("A"), ticket("B", { state: "done" })]);
+    await showPage("A");
+    const panel = document.querySelector<HTMLElement>('[data-role="prerequisites"]')!;
+    expect(within(panel).getByRole("button", { name: "Add Prerequisite" })).toBeTruthy();
+    cleanup();
+    await showPage("B");
     expect(document.querySelector('[data-role="prerequisites"]')).toBeNull();
+  });
+
+  it("adds a Prerequisite as typed, and shows a refusal under the field, which stays open (LASSO-268)", async () => {
+    const user = userEvent.setup();
+    const laisso = fakeLaisso([ticket("A"), ticket("B")]);
+    await showPage("A");
+    const panel = () => document.querySelector<HTMLElement>('[data-role="prerequisites"]')!;
+    laisso.state.refuse.prerequisites = { status: 400, body: { error: "APP-B@done: plan has started on APP-A, so it can't wait now; name a later Stage, as in APP-B@done@gates:implement" } };
+    await user.click(within(panel()).getByRole("button", { name: "Add Prerequisite" }));
+    await user.type(within(panel()).getByRole("textbox", { name: "Prerequisite" }), "APP-B@done{Enter}");
+    expect((await within(panel()).findByRole("alert")).textContent).toMatch(/plan has started on APP-A/);
+    const input = within(panel()).getByRole("textbox", { name: "Prerequisite" });
+    delete laisso.state.refuse.prerequisites;
+    await user.clear(input);
+    await user.type(input, "APP-B@done@gates:implement{Enter}");
+    await waitFor(() => expect(within(panel()).queryByRole("textbox")).toBeNull());
+    expect(laisso.sent).toEqual([
+      { method: "POST", route: "/api/tickets/A/prerequisites", body: { after: "APP-B@done" } },
+      { method: "POST", route: "/api/tickets/A/prerequisites", body: { after: "APP-B@done@gates:implement" } },
+    ]);
+    await user.click(within(panel()).getByRole("button", { name: "Add Prerequisite" }));
+    await user.keyboard("{Escape}");
+    expect(within(panel()).queryByRole("textbox")).toBeNull();
+  });
+
+  it("removes a Prerequisite on the second click, and offers no Remove on a done Ticket (LASSO-268)", async () => {
+    const user = userEvent.setup();
+    const prereq = { id: "B", label: "APP-B", title: "Ticket B", threshold: "merged" as const, stage: null, thresholdLabel: "merged", gates: "plan", metAt: null, state: "active" as const, url: "http://x/#B" };
+    const laisso = fakeLaisso([ticket("A", { prerequisites: [prereq] }), ticket("B"), ticket("C", { state: "done", prerequisites: [prereq] })]);
+    await showPage("A");
+    const row = () => document.querySelector<HTMLElement>('[data-role="prerequisite"]')!;
+    await user.click(within(row()).getByRole("button", { name: "Remove" }));
+    expect(laisso.sent).toEqual([]);
+    await user.click(within(row()).getByRole("button", { name: "Click again to remove" }));
+    await waitFor(() => expect(laisso.sent).toEqual([{ method: "DELETE", route: "/api/tickets/A/prerequisites", body: { prerequisite: "B" } }]));
+    cleanup();
+    await showPage("C");
+    expect(within(row()).queryByRole("button")).toBeNull();
+    expect(document.querySelector('[data-role="add-prerequisite"]')).toBeNull();
   });
 
   it("shows how the Stage's check Action last came out, and nothing when it has not run", async () => {

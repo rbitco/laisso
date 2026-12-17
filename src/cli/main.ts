@@ -6,6 +6,7 @@ import { check } from "./check.ts";
 import { pr as prCommand } from "./pr.ts";
 import { route } from "./route.ts";
 import { target } from "./target.ts";
+import { after } from "./after.ts";
 import { doctor } from "./doctor.ts";
 import { skill } from "./skill.ts";
 import { setup } from "./setup.ts";
@@ -25,6 +26,11 @@ const USAGE = `usage:
                             merge, it reaches the Stage, or it is done
   laisso target <ticket> <branch>
                             change a Ticket's Target Branch before its first Stage starts
+  laisso after <ticket> add <prereq>[@merged|@done|@stage:<name>][@gates:<stage>]
+                            add a Prerequisite after Intake, or replace the unmet one on that Ticket;
+                            refused for a Stage the Ticket has passed or started
+  laisso after <ticket> remove <prereq>
+                            remove a Prerequisite; removing the last unmet one lets the Stage start
   laisso status [ticket]     print the Ledger, or one Ticket's detail
   laisso check [ticket]      run a tick now and print what changed
   laisso pr link <pr> [ticket]    link a PR to a Ticket (URL, owner/repo#N, #N or N)
@@ -104,6 +110,8 @@ export async function main(argv: string[]): Promise<number> {
       });
     case "target":
       return target({ portFlag, ticket: rest[0], branch: rest[1], json: Boolean(values.json) });
+    case "after":
+      return after({ portFlag, ticket: rest[0], action: rest[1], prerequisite: rest[2], json: Boolean(values.json) });
     case "status":
       return status({ portFlag, json: Boolean(values.json), all: Boolean(values.all), ticket: rest[0] });
     case "check":

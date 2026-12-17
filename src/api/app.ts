@@ -14,7 +14,7 @@ import type { Visits } from "../store/visits.ts";
 import type { Feedback } from "../store/feedback.ts";
 import type { PrLinks, PrRole } from "../store/links.ts";
 import type { Prerequisites } from "../store/prerequisites.ts";
-import { afterList } from "../intake/prerequisites.ts";
+import { afterList, matchPrerequisite } from "../intake/prerequisites.ts";
 import { parsePrRef, parsePrUrl, PullRequestError, type PullRequests } from "../review/github.ts";
 import type { GitHubRepo } from "../prs/query.ts";
 import type { Runs } from "../session/runs.ts";
@@ -219,6 +219,35 @@ export function createApp(deps: AppDeps): Hono {
     if (body.target !== undefined && body.target !== null && typeof body.target !== "string") return c.json({ error: "target must be a branch name, or null for the default branch" }, 400);
     const changed = await deps.retarget.change(ticket, targetOf(body.target));
     return c.json(ticketDetail(changed, viewContext()));
+  });
+
+  // Edit a Ticket's Prerequisites after Intake (LASSO-268). Add (or replace an unmet one) takes one entry as Intake's
+  // --after does; remove names one of the Ticket's own, by id, short id or reference. An edit may open the gate, so
+  // it waits out a Target Branch change and kicks a Tick so an opened gate starts promptly.
+  const prerequisitesRoute = "/api/tickets/:id/prerequisites";
+  app.post(prerequisitesRoute, async (c) => {
+    const ticket = deps.tickets.find(c.req.param("id"));
+    if (!ticket) return c.json({ error: `no Ticket matches ${c.req.param("id")}` }, 404);
+    if (deps.retarget.busy(ticket.id)) throw new RetargetError(`Ticket ${ticketLabel(ticket)}'s Target Branch is being changed; try again`);
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as { after?: unknown };
+    if (typeof body.after !== "string" || !body.after.trim()) return c.json({ error: "after must name one Ticket, as in LASSO-12@done@gates:implement" }, 400);
+    const edited = await deps.progress.addPrerequisite(ticket, intake.findPrerequisite(body.after, ticket.id));
+    deps.tick.kick("prerequisites");
+    return c.json(ticketDetail(edited, viewContext()));
+  });
+  app.delete(prerequisitesRoute, async (c) => {
+    const ticket = deps.tickets.find(c.req.param("id"));
+    if (!ticket) return c.json({ error: `no Ticket matches ${c.req.param("id")}` }, 404);
+    if (deps.retarget.busy(ticket.id)) throw new RetargetError(`Ticket ${ticketLabel(ticket)}'s Target Branch is being changed; try again`);
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as { prerequisite?: unknown };
+    const key = typeof body.prerequisite === "string" ? body.prerequisite.trim() : "";
+    if (!key) return c.json({ error: "prerequisite must name one of the Ticket's Prerequisites" }, 400);
+    if (key.includes("@")) return c.json({ error: `remove takes only the Ticket, not @${key.split("@").slice(1).join("@")}` }, 400);
+    const row = matchPrerequisite(deps.prerequisites.withTickets(ticket.id), key);
+    if (!row) return c.json({ error: `${key} is not a Prerequisite of ${ticketLabel(ticket)}` }, 404);
+    const edited = await deps.progress.removePrerequisite(ticket, row.prerequisite);
+    deps.tick.kick("prerequisites");
+    return c.json(ticketDetail(edited, viewContext()));
   });
 
   app.get("/api/tickets/:id", (c) => {

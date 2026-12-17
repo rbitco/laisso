@@ -35,7 +35,7 @@ Laisso uses them; say them that way to the user.
    - Complete, tested homes for a GitHub-tracked and a JIRA-tracked repo:
      [examples/github/](examples/github/) and [examples/jira/](examples/jira/)
    - A Flagged Ticket: [flags.md](flags.md)
-   - A Gated Ticket, waiting on its Prerequisites (`laisso add --after`, with `@merged`, `@done` or `@stage:<name>`, and `@gates:<stage>` to gate a later Stage): [prs.md](prs.md#waiting-on-another-ticket)
+   - A Gated Ticket, waiting on its Prerequisites (`laisso add --after`, with `@merged`, `@done` or `@stage:<name>`, and `@gates:<stage>` to gate a later Stage), and adding or removing them after Intake (`laisso after <ticket> add|remove`): [prs.md](prs.md#waiting-on-another-ticket)
    - A Ticket's PRs, Owned and Referenced, `laisso pr`, `laisso add --pr`, and the Target Branch PRs go into (`laisso add --target`, `laisso target`, `$LAISSO_BASE`): [prs.md](prs.md)
 4. **Check it.** Run `laisso doctor`. Done when it prints no config error,
    every needed tool is found and logged in, and each tool's "needed by"

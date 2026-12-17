@@ -85,6 +85,8 @@ The full glossary is [CONTEXT.md](CONTEXT.md).
 | `laisso add <ref \| prompt> --target <branch>` | start from that branch and open its PRs against it |
 | `laisso add <ref \| prompt> --after <ticket>[@merged\|@done\|@stage:<name>][@gates:<stage>]` | gate the first Stage, or the one `@gates:` names, until that Ticket's PRs merge (or it is done, or reaches that Stage) |
 | `laisso target <ticket> <branch>`    | change a Ticket's Target Branch before its first Stage    |
+| `laisso after <ticket> add <prereq>[@threshold][@gates:<stage>]` | add a Prerequisite after Intake, or replace the unmet one on that Ticket; refused for a Stage already started or passed |
+| `laisso after <ticket> remove <prereq>` | remove a Prerequisite; removing the last unmet one lets the gated Stage start on the next Tick |
 | `laisso status [ticket]`             | print the Ledger, or one Ticket's detail                  |
 | `laisso check [ticket]`              | run a tick now and print what changed                     |
 | `laisso pr link \| unlink \| list`   | manage the PRs linked to a Ticket                         |
