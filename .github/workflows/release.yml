@@ -52,7 +52,7 @@ jobs:
       # hosted runner fewer workers, a longer per-test timeout and a retry
       # keep load-induced flakes from blocking a release. A test that fails
       # three times still fails.
-      - run: pnpm test -- --maxWorkers=2 --retry=2 --testTimeout=60000
+      - run: pnpm test --maxWorkers=2 --retry=2 --testTimeout=60000
 
       - name: Set version from tag
         run: |
