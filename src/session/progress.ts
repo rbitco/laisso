@@ -827,7 +827,7 @@ export class Progress {
     let fresh = ticket;
     if (wasGated && !gatedAfter) {
       await this.refreshed(ticket);
-      fresh = this.unchanged(ticket);
+      fresh = this.unchanged(ticket, "while its branch was refreshed");
     }
     const now = new Date().toISOString();
     write(fresh, now);
