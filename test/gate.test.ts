@@ -6,6 +6,7 @@ import path from "node:path";
 import { startLaissoWithRepos, runCli, waitFor, type Laisso, type LaissoConfig, type TrackerReply } from "./harness.ts";
 import type { IntakeResult, TicketDetail, TicketView } from "../src/api/views.ts";
 import type { TickChange } from "../src/server/tick.ts";
+import { replies, repliesFile, setScene, type Scene } from "./scenes.ts";
 
 // A Ticket's first Stage gated on its Prerequisites (LASSO-263), end to end through the API, the Tick and the CLI.
 const running: Laisso[] = [];
@@ -1279,6 +1280,147 @@ describe("a Prerequisite that gates a later Stage", () => {
     await expectGated(laisso, b.id, "ci", `${short(a.id)} (done)`);
     expect((await detailOf(laisso, b.id)).state).toBe("active");
     await rm(dir, { recursive: true, force: true });
+  });
+
+  // LASSO-276: whatever finishes a Stage after a slow step checks the gate again once the step ends. Each test upgrades
+  // the Ticket mid-step to a Version that puts its Stage last, past the gate, so a missed check would make it Done.
+  describe("an upgrade that gates the Ticket while a slow step finishes its Stage", () => {
+    const PLAN = "  - name: plan\n    human: true\n    prompt: Plan.\n";
+    const SHIP = "  - name: ship\n    human: true\n    prompt: Ship.\n";
+    const REVIEW = (artifact: string) => `  - name: review\n    prompt: Address the Feedback.\n    repeat: feedback\n    artifact: ${artifact}\n`;
+    const WORK = "  - name: work\n    human: true\n    prompt: Work.\n    artifact: action check\n";
+    const green: Scene = { tag: "green", checks: [{ id: 1, name: "test", status: "completed", conclusion: "success", at: "2026-09-27T10:00:00Z" }] };
+    let dir = "";
+    afterEach(async () => {
+      if (dir) await rm(dir, { recursive: true, force: true });
+      dir = "";
+    });
+    /** A check Action that is met, slow only on its first run, which leaves a file as it starts. */
+    const slowCheck = async () => {
+      dir = await mkdtemp(path.join(tmpdir(), "laisso-check-"));
+      const began = path.join(dir, "began");
+      const run = `if [ ! -e '${began}' ]; then touch '${began}'; sleep 1.5; fi`;
+      return { began: () => waitFor(async () => (existsSync(began) ? true : null), "the check to start"), actions: { check: { run } } };
+    };
+    /** Refused with 400; the error. */
+    const refusal = async (pending: Promise<Response>) => {
+      const r = await pending;
+      expect(r.status).toBe(400);
+      return ((await r.json()) as { error: string }).error;
+    };
+    const rawPull = (laisso: Laisso, id: string, trigger: string, body: object = {}) =>
+      laisso.api<Response>(`/api/tickets/${id}/${trigger}`, { method: "POST", raw: true, body: JSON.stringify(body) });
+    /** Still active at `stage`, Gated, with its worktree. */
+    const stillGated = async (laisso: Laisso, id: string, stage: string, why: string) => {
+      const t = await expectGated(laisso, id, stage, why);
+      expect(t.state).toBe("active");
+      expect(existsSync(t.worktree)).toBe(true);
+      return t;
+    };
+
+    it("keeps a repeating Stage whose check was met from finishing, until the gate opens", async () => {
+      const check = await slowCheck();
+      const { laisso } = await start({ loop: `stages:\n${PLAN}${REVIEW("action check")}${SHIP}` }, { actions: check.actions });
+      const a = await admit(laisso, "Prereq", "solo");
+      const b = await admit(laisso, "Later", "loop", [`${short(a.id)}@done@gates:ship`]);
+      await pull(laisso, b.id, "done");
+      await setScene(laisso, b.branch, green);
+      const tick = checkNow(laisso);
+      await check.began();
+      await edit(laisso, "loop", `stages:\n${PLAN}${SHIP}${REVIEW("action check")}`);
+      await pull(laisso, b.id, "upgrade");
+      await tick;
+      await stillGated(laisso, b.id, "review", `${short(a.id)} (done)`);
+      // Only delayed: once the gate opens, the next poll runs the check again and the Stage finishes.
+      await pull(laisso, a.id, "done");
+      await checkNow(laisso);
+      await checkNow(laisso);
+      expect((await detailOf(laisso, b.id)).state).toBe("done");
+    });
+
+    it("keeps a repeating Stage whose PR merged from finishing", async () => {
+      const { laisso } = await start({ loop: `stages:\n${PLAN}${REVIEW("pr-merged")}${SHIP}` });
+      const a = await admit(laisso, "Prereq", "solo");
+      const b = await admit(laisso, "Later", "loop", [`${short(a.id)}@done@gates:ship`]);
+      await pull(laisso, b.id, "done");
+      const merged = replies(b.branch, { ...green, state: "MERGED" });
+      // GitHub is slow to say which PR is on the branch.
+      const held = merged.map((r) => (r.match.includes(b.branch) ? { ...r, sleepMs: 1500 } : r));
+      await writeFile(repliesFile(laisso), JSON.stringify(held));
+      const tick = checkNow(laisso);
+      await waitFor(async () => ((await laisso.tracker.calls()).some((c) => c.args.includes(b.branch)) ? true : null), "the PR lookup to start");
+      await edit(laisso, "loop", `stages:\n${PLAN}${SHIP}${REVIEW("pr-merged")}`);
+      await pull(laisso, b.id, "upgrade");
+      await tick;
+      await stillGated(laisso, b.id, "review", `${short(a.id)} (done)`);
+    });
+
+    it("refuses Mark done on a human Stage gated while its artifact was checked", async () => {
+      const check = await slowCheck();
+      const { laisso } = await start({ human: `stages:\n${PLAN}${WORK}${SHIP}` }, { actions: check.actions });
+      const a = await admit(laisso, "Prereq", "solo");
+      const b = await admit(laisso, "Later", "human", [`${short(a.id)}@done@gates:ship`]);
+      await pull(laisso, b.id, "done");
+      const done = rawPull(laisso, b.id, "done");
+      await check.began();
+      await edit(laisso, "human", `stages:\n${PLAN}${SHIP}${WORK}`);
+      await pull(laisso, b.id, "upgrade");
+      expect(await refusal(done)).toBe(`Ticket ${short(b.id)} is Gated: waits on ${short(a.id)} (done)`);
+      await stillGated(laisso, b.id, "work", `${short(a.id)} (done)`);
+    });
+
+    it("refuses Mark done when the new gate's Prerequisite was Abandoned, keeping the Flag and the Prerequisite", async () => {
+      const check = await slowCheck();
+      const { laisso } = await start({ human: `stages:\n${PLAN}${WORK}${SHIP}` }, { actions: check.actions });
+      const x = await admit(laisso, "Gone", "solo");
+      const b = await admit(laisso, "Later", "human", [`${short(x.id)}@done@gates:ship`]);
+      await pull(laisso, b.id, "done");
+      await pull(laisso, x.id, "abandon");
+      const done = rawPull(laisso, b.id, "done");
+      await check.began();
+      await edit(laisso, "human", `stages:\n${PLAN}${SHIP}${WORK}`);
+      await pull(laisso, b.id, "upgrade");
+      expect(await refusal(done)).toBe(`Ticket ${b.id} changed while its artifact was checked; nothing was done`);
+      const t = await detailOf(laisso, b.id);
+      expect(t.state).toBe("active");
+      expect(t.stage.name).toBe("work");
+      expect(t.flag).toMatchObject({ reason: "prerequisite.abandoned" });
+      expect(t.prerequisites.map((p) => p.id)).toEqual([x.id]);
+      expect(existsSync(t.worktree)).toBe(true);
+    });
+
+    it("refuses Mark done when the Ticket was Abandoned while its artifact was checked", async () => {
+      const check = await slowCheck();
+      const { laisso } = await start({ human: `stages:\n${PLAN}${WORK}${SHIP}` }, { actions: check.actions });
+      const b = await admit(laisso, "Later", "human");
+      await pull(laisso, b.id, "done");
+      const done = rawPull(laisso, b.id, "done");
+      await check.began();
+      await pull(laisso, b.id, "abandon");
+      expect(await refusal(done)).toBe(`Ticket ${b.id} changed while its artifact was checked; nothing was done`);
+      expect((await detailOf(laisso, b.id)).state).toBe("abandoned");
+    });
+
+    it("keeps a Ticket Gated on another Prerequisite when Skip waives an Abandoned one and an upgrade lands during the refresh", async () => {
+      const { laisso, app } = await start();
+      const x = await admit(laisso, "Gone", "solo");
+      const c = await admit(laisso, "Open", "solo");
+      const b = await admit(laisso, "Later", "later", [`${short(x.id)}@done@gates:implement`, `${short(c.id)}@done@gates:ship`]);
+      await pull(laisso, b.id, "done");
+      await pull(laisso, x.id, "abandon");
+      expect((await detailOf(laisso, b.id)).flag?.reason).toBe("prerequisite.abandoned");
+      // Every fetch now takes a while, and leaves a line as it starts.
+      dir = await mkdtemp(path.join(tmpdir(), "laisso-fetch-"));
+      const fetches = path.join(dir, "fetches");
+      app.git(["config", "remote.origin.uploadpack", `echo fetch >> '${fetches}'; sleep 1.5; git-upload-pack`]);
+      const skipped = rawPull(laisso, b.id, "skip");
+      await waitFor(async () => (existsSync(fetches) ? true : null), "the refresh to start");
+      await edit(laisso, "later", LATER.replace(SHIP, "").replace("  - name: implement\n", `${SHIP}  - name: implement\n`));
+      await pull(laisso, b.id, "upgrade");
+      expect((await skipped).status).toBe(200);
+      const t = await stillGated(laisso, b.id, "implement", `${short(c.id)} (done)`);
+      expect(t.prerequisites.map((p) => p.id)).toEqual([c.id]);
+    });
   });
 
   it("adds a second Prerequisite that loses its Stage to the Flag, with one notice, and raises neither again once cleared", async () => {

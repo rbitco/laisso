@@ -629,9 +629,11 @@ export class Progress {
       const verdict = await checkArtifact(stage.artifact, ticket.worktree, this.deps.prProbe(ticket), this.deps.actionProbe(ticket, stage.name), stage.artifactWith, ticket.target_branch);
       if (!verdict.present) throw new ArtifactWarning(stage.artifact, verdict.detail ?? "missing");
     }
-    // The check awaited; the Ticket is re-read so a Trigger that landed meanwhile is not applied twice.
-    let fresh = this.deps.tickets.get(ticket.id)!;
-    if (fresh.stage !== stage.name) throw new TriggerError(`${stage.name} already finished`);
+    // The check awaited; the Ticket is re-read so a Trigger that landed meanwhile is not applied twice. One that ended
+    // it or raised or cleared its Flag refuses this one, and so does an upgrade that Gated it (LASSO-276).
+    if (this.deps.tickets.get(ticket.id)!.stage !== stage.name) throw new TriggerError(`${stage.name} already finished`);
+    let fresh = this.unchanged(ticket, "while its artifact was checked");
+    this.exitStage(fresh);
     if (fresh.flagged_at) {
       const waiver = await this.waiveAbandoned(fresh);
       if (waiver.still) return this.stillGated(fresh.id, "done");
@@ -742,23 +744,24 @@ export class Progress {
     let fresh = ticket;
     if (!still) {
       await this.refreshed(ticket);
-      fresh = this.unchanged(ticket);
+      fresh = this.unchanged(ticket, "while its branch was refreshed");
     }
     for (const abandoned of this.abandonedPrerequisites(fresh)) {
       this.deps.prerequisites.remove(fresh.id, abandoned.id);
       this.deps.log.info("prerequisite.waived", { ticket: fresh.id, prerequisite: abandoned.id });
     }
-    return { still, ticket: fresh };
+    // Judged again after the refresh: an upgrade meanwhile may have put the Stage behind another gate (LASSO-276).
+    return { still: this.gated(fresh), ticket: fresh };
   }
 
   /**
    * The Ticket re-read after an await. Another Trigger that landed meanwhile and moved it on, ended it, or changed
-   * its Flag is not followed by this one.
+   * its Flag is not followed by this one; `during` says what was awaited, as "while its branch was refreshed".
    */
-  private unchanged(ticket: TicketRow): TicketRow {
+  private unchanged(ticket: TicketRow, during: string): TicketRow {
     const fresh = this.deps.tickets.get(ticket.id)!;
     if (fresh.state !== "active" || fresh.stage !== ticket.stage || fresh.flagged_at !== ticket.flagged_at) {
-      throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} changed while its branch was refreshed; nothing was done`);
+      throw new TriggerError(`Ticket ${ticket.reference ?? ticket.id} changed ${during}; nothing was done`);
     }
     return fresh;
   }
