@@ -771,8 +771,8 @@ export class Progress {
    * passed Intake's checks. Refused on a Ticket that is not active, on one that is already met, for a `@gates:` Stage
    * the Ticket's Version lacks, and for a Stage it has passed or started: a gate there would freeze it where it is.
    */
-  async addPrerequisite(ticket: TicketRow, found: FoundPrerequisite): Promise<TicketRow> {
-    this.editable(ticket);
+  async addPrerequisite(stale: TicketRow, found: FoundPrerequisite): Promise<TicketRow> {
+    const ticket = this.editable(stale);
     const label = ticketLabel(found.of);
     const existing = this.deps.prerequisites.forTicket(ticket.id).find((row) => row.prerequisite === found.of.id);
     if (existing?.met_at) throw new TriggerError(`${found.text}: ${label} is already met; remove it first`);
@@ -791,17 +791,22 @@ export class Progress {
   }
 
   /** Remove one of a Ticket's own Prerequisites (LASSO-268); the last unmet one that gates it opens its gate. */
-  async removePrerequisite(ticket: TicketRow, prerequisite: string): Promise<TicketRow> {
-    this.editable(ticket);
+  async removePrerequisite(stale: TicketRow, prerequisite: string): Promise<TicketRow> {
+    const ticket = this.editable(stale);
     const rest = this.deps.prerequisites.forTicket(ticket.id).filter((r) => r.prerequisite !== prerequisite);
     return this.editPrerequisites(ticket, rest, (fresh) => {
       if (this.deps.prerequisites.remove(fresh.id, prerequisite)) this.deps.log.info("prerequisite.removed", { ticket: fresh.id, prerequisite });
     });
   }
 
-  /** Only an active Ticket's Prerequisites change. */
-  private editable(ticket: TicketRow): void {
+  /**
+   * The Ticket as it is now, its caller's row having been read before an await (a Tick may have moved or ended it);
+   * only an active Ticket's Prerequisites change.
+   */
+  private editable(stale: TicketRow): TicketRow {
+    const ticket = this.deps.tickets.get(stale.id)!;
     if (ticket.state !== "active") throw new TriggerError(`Ticket ${ticketLabel(ticket)} is ${ticket.state}; its Prerequisites can't change`);
+    return ticket;
   }
 
   /**
@@ -826,7 +831,8 @@ export class Progress {
     let edited = this.deps.tickets.get(fresh.id)!;
     if (isPrerequisiteFlag(edited.flag_reason)) edited = this.reflag(edited, now);
     const gatedNow = this.gated(edited);
-    if (!edited.flagged_at && wasGated && !gatedNow && !("problem" in current)) {
+    // A Flagged Ticket holding for Start counts as Gated; with its Flag cleared it holds again, and Start enters it.
+    if (!edited.flagged_at && !edited.holding_since && wasGated && !gatedNow && !("problem" in current)) {
       this.deps.log.info("gate.opened", { ticket: edited.id, stage: current.stage.name });
       if (!fresh.flagged_at) edited = this.deps.tickets.update(edited.id, { unflagged_at: now });
       this.entered(edited, current.stage);
