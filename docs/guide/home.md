@@ -23,6 +23,16 @@ Before an upgrade migrates `laisso.db`, Laisso copies it to `backups/` (the
 newest 5 are kept). An older Laisso refuses to open a `laisso.db` a newer
 one has migrated.
 
+## Backups
+
+`laisso backup` zips the Settings, `config.yaml` and `pipelines/`, into
+`laisso-backup-YYYYMMDD-HHMMSS.zip` in the current directory; `--out` names
+another file or a directory to write it in. It never overwrites a file, and
+needs no running Laisso. Inside, the files sit where they do in the home,
+beside a `backup.json` listing the Laisso version, the parts, and each
+file's sha256. Unchanged files give a byte-identical zip, so two Backups
+can be compared by checksum.
+
 ## Editing config and Pipelines
 
 Pipelines and `config.yaml` can be edited by hand, from the dashboard (the
