@@ -125,6 +125,31 @@ If a Prerequisite is Abandoned before it is met, the Ticket is Flagged
 on it, else when it arrives at the gated Stage. Clearing the Flag waives
 that Prerequisite.
 
+### Changing Prerequisites after Intake
+
+`laisso after <ticket> add <entry>` adds one Prerequisite to a Ticket that
+already exists, in the same syntax as `--after`, and `laisso after <ticket>
+remove <prereq>` removes one; the Ticket page's Prerequisites panel has Add
+and Remove too. Use them to wire up an epic's Tickets after Intake:
+
+```sh
+laisso after LASSO-13 add LASSO-12@done@gates:implement
+laisso after LASSO-13 remove LASSO-12
+```
+
+Every add runs Intake's checks, cycles included. It is refused for a Stage
+the Ticket has already started or passed, since a gate there would freeze it;
+the message names a later Stage to gate instead. A current Stage nothing has
+started on yet (a human Stage with no terminal opened, or one holding for
+Start) can still be gated, and the Ticket goes Gated at once. Adding a Ticket
+that is already an unmet Prerequisite replaces its threshold and `@gates:`;
+one that is already met is refused until removed. `remove` takes only the
+Ticket, no `@` suffix. Removing the last unmet Prerequisite that gates a
+Gated Ticket refreshes its branch as the Gate would, and the Stage starts on
+the next Tick. Removing one a `prerequisite.*` Flag is about clears that
+Flag, unless another Prerequisite still can't be met. Both print the
+Ticket's `after:` block and its state; `--json` prints the detail.
+
 While a Prerequisite that gates a named Stage is unmet, the Ticket cannot be
 upgraded to a Pipeline Version without that Stage.
 

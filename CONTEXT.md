@@ -82,7 +82,7 @@ A Ticket that has exhausted its Budget or otherwise needs a human before any
 agent may continue, or a Gated Ticket whose Prerequisite can no longer be met
 as written. It carries the reason, starts no new Session, and clears
 only when a human retries, resumes, extends, takes over, marks done, skips,
-or abandons.
+or abandons, or, for a Prerequisite's Flag, removes that Prerequisite.
 _Avoid_: blocked, stuck, escalated
 
 **Attention**:
@@ -111,7 +111,9 @@ LASSO-12@stage:review`) is met once the other Ticket is at that Stage or
 past it in its pinned Pipeline Version, or done; an upgrade that removes
 that Stage before it is met Flags the Tickets Gated on it. A Prerequisite
 that is Abandoned Flags them too, and clearing that Flag waives it. A Ticket
-that has not reached the gated Stage is Flagged only when it does.
+that has not reached the gated Stage is Flagged only when it does. A human
+can add, replace or remove a Prerequisite after Intake, with the same checks,
+but never one that gates a Stage the Ticket has already started or passed.
 _Avoid_: dependency, blocker, predecessor, link
 
 **Gated**:
