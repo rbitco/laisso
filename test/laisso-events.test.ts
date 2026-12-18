@@ -1,9 +1,10 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
-import { startLaissoWithRepos, runCli, makeHome, freePort, serverEnv, waitFor, claudeFixture, type Laisso } from "./harness.ts";
+import { startLaissoWithRepos, runCli, makeHome, freePort, serverEnv, waitFor, claudeFixture, startLaisso, type Laisso } from "./harness.ts";
 import type { IntakeResult, TicketDetail } from "../src/api/views.ts";
 import type { LaissoEvent } from "../src/events/event.ts";
+import { stageOf } from "../src/events/filter.ts";
 
 // `laisso events` (LASSO-269): each Event as one JSON line, live, until Laisso stops.
 const BIN = path.resolve(import.meta.dirname, "..", "bin", "laisso.js");
@@ -78,7 +79,7 @@ describe("laisso events", () => {
     await listener.seen("the done Ticket", (e) => e.kind === "done");
     await listener.seen("the Abandoned Ticket", (e) => e.kind === "abandoned");
     await new Promise((r) => setTimeout(r, 200));
-    const of = (id: string) => listener.events().filter((e) => e.ticket.id === id).map((e) => [e.kind, e.ticket.stage]);
+    const of = (id: string) => listener.events().filter((e) => e.ticket.id === id && !e.kind.startsWith("attention.")).map((e) => [e.kind, e.ticket.stage]);
     expect(of(finished.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["arrived", "review"], ["done", "review"]]);
     expect(of(dropped.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["abandoned", "implement"]]);
   });
@@ -99,7 +100,39 @@ describe("laisso events", () => {
     const ended = await listener.seen("the Session's end", (e) => e.kind === "session.ended");
     expect(ended).toMatchObject({ ticket: { id: ticket.id }, session: { stage: "implement", mode: "headless", outcome: "succeeded", endedBy: "outcome", round: null } });
     await listener.seen("the arrival at review", (e) => e.kind === "arrived" && e.ticket.stage === "review");
-    expect(listener.events().map((e) => e.kind)).toEqual(["intaken", "arrived", "session.ended", "arrived"]);
+    expect(listener.events().map((e) => e.kind).filter((k) => !k.startsWith("attention."))).toEqual(["intaken", "arrived", "session.ended", "arrived"]);
+  });
+
+  it("tells when a Ticket begins and stops needing a human, and says nothing at a restart", async () => {
+    const laisso = await laissoWith();
+    const listener = await listen(laisso);
+    const ticket = await admit(laisso);
+    await listener.seen("Attention at implement", (e) => e.kind === "attention.began");
+    await pull(laisso, ticket.id, "done");
+    await listener.seen("Attention at review", (e) => e.kind === "attention.began" && e.attention.stage === "review");
+    await pull(laisso, ticket.id, "done");
+    await listener.seen("Attention's end", (e) => e.kind === "attention.stopped" && e.attention.stage === "review");
+    await new Promise((r) => setTimeout(r, 300));
+    const attention = listener.events().flatMap((e) => (e.kind === "attention.began" || e.kind === "attention.stopped" ? [[e.kind, e.attention.reason, e.attention.stage]] : []));
+    expect(attention).toEqual([
+      ["attention.began", "human", "implement"],
+      ["attention.stopped", "human", "implement"],
+      ["attention.began", "human", "review"],
+      ["attention.stopped", "human", "review"],
+    ]);
+  });
+
+  it("says nothing of Attention that was there before a restart", async () => {
+    const before = await laissoWith();
+    const ticket = await admit(before);
+    expect((await before.api<TicketDetail>(`/api/tickets/${ticket.id}`)).display.state).toBe("needs_you");
+    await before.stop();
+    const laisso = await startLaisso({ home: before.home, pathDir: before.pathDir });
+    running.push(laisso);
+    const listener = await listen(laisso);
+    await laisso.api("/api/check-now", { method: "POST" });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(listener.events().filter((e) => e.kind.startsWith("attention."))).toEqual([]);
   });
 
   it("announces nothing for a Tick that moves no Ticket", async () => {
@@ -117,7 +150,7 @@ describe("laisso events", () => {
     const two = await admit(laisso, "Add light mode");
     const both = await listen(laisso, ["--ticket", one.id.slice(-8), "--ticket", two.id, "--kind", "arrived"]);
     const reviews = await listen(laisso, ["--stage", "Review"]);
-    const justOne = await listen(laisso, ["--ticket", one.id, "--stage", "review"]);
+    const justOne = await listen(laisso, ["--ticket", one.id, "--stage", "review", "--kind", "arrived"]);
     await pull(laisso, one.id, "done");
     await pull(laisso, two.id, "done");
     await both.seen("two's arrival at review", (e) => e.ticket.id === two.id && e.ticket.stage === "review");
@@ -125,7 +158,7 @@ describe("laisso events", () => {
     await justOne.seen("one's arrival at review", (e) => e.ticket.id === one.id);
     await new Promise((r) => setTimeout(r, 200));
     expect(both.events().map((e) => e.ticket.id).sort()).toEqual([one.id, two.id].sort());
-    expect(reviews.events().map((e) => e.ticket.stage)).toEqual(["review", "review"]);
+    expect(reviews.events().map((e) => [e.kind, stageOf(e)]).sort()).toEqual([["arrived", "review"], ["arrived", "review"], ["attention.began", "review"], ["attention.began", "review"]]);
     expect(justOne.events().map((e) => [e.ticket.id, e.ticket.stage])).toEqual([[one.id, "review"]]);
   });
 

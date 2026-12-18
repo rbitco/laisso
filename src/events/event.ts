@@ -3,6 +3,7 @@ import type { TicketRow } from "../store/tickets.ts";
 import type { ArrivedBy, ChosenBy } from "../store/visits.ts";
 import type { EndedReason, SessionMode } from "../store/sessions.ts";
 import type { OutcomeStatus } from "../runner/adapter.ts";
+import type { Attention } from "./attention.ts";
 import { ulid } from "../ulid.ts";
 
 /**
@@ -12,7 +13,7 @@ import { ulid } from "../ulid.ts";
 export const EVENT_FORMAT = 1;
 
 /** Every kind of Event, in the order a Ticket usually meets them. */
-export const EVENT_KINDS = ["intaken", "arrived", "session.ended", "done", "abandoned"] as const;
+export const EVENT_KINDS = ["intaken", "arrived", "attention.began", "attention.stopped", "session.ended", "done", "abandoned"] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -64,7 +65,12 @@ export interface SessionDetail {
 }
 
 /** What one kind of Event says beyond the fields every Event carries. */
-export type EventBody = { kind: "intaken" } | { kind: "arrived"; arrived: ArrivedDetail } | { kind: "session.ended"; session: SessionDetail } | { kind: "done" } | { kind: "abandoned" };
+export type EventBody =
+  | { kind: "intaken" }
+  | { kind: "arrived"; arrived: ArrivedDetail }
+  /** A Ticket began or stopped needing a human; a stop carries the Attention that ended. */
+  | { kind: "attention.began" | "attention.stopped"; attention: Attention }
+  | { kind: "session.ended"; session: SessionDetail } | { kind: "done" } | { kind: "abandoned" };
 
 /** One Event: who, when and what, in the format a listener reads. */
 export type LaissoEvent = { id: string; time: string; version: typeof EVENT_FORMAT; ticket: EventTicket } & EventBody;

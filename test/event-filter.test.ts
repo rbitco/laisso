@@ -52,6 +52,15 @@ describe("a Session's end", () => {
   });
 });
 
+describe("an Attention Event", () => {
+  it("matches the Stage the Attention was at", () => {
+    const ticket = { id: "01JCCCCCCCCCCCCCCCCCCC3333", reference: null, name: null, repo: "app", pipeline: "default", stage: "review", branch: "b", worktree: "/w" } as unknown as TicketRow;
+    const stopped = buildEvent(ticket, { kind: "attention.stopped", attention: { reason: "human", stage: "implement", why: "not started" } }, ctx);
+    expect(matches(filter({ stages: ["implement"] }), stopped)).toBe(true);
+    expect(matches(filter({ stages: ["review"] }), stopped)).toBe(false);
+  });
+});
+
 describe("what a listener asks for", () => {
   it("drops blanks and keeps the rest", () => {
     expect(parseFilter({ tickets: [" LASSO-12 ", ""], kinds: ["arrived"] })).toEqual({ filter: { tickets: ["LASSO-12"], kinds: ["arrived"], stages: [] } });
