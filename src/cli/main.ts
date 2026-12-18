@@ -5,6 +5,7 @@ import { add } from "./add.ts";
 import { check } from "./check.ts";
 import { pr as prCommand } from "./pr.ts";
 import { route } from "./route.ts";
+import { events } from "./events.ts";
 import { target } from "./target.ts";
 import { after } from "./after.ts";
 import { doctor } from "./doctor.ts";
@@ -38,6 +39,8 @@ const USAGE = `usage:
   laisso pr list [ticket]         list a Ticket's PRs; the Ticket defaults to $LAISSO_TICKET
   laisso route <name> [--note "..."]  in an Action: leave the Stage by that Route if it exits 0
   laisso route --clear            in an Action: drop the Route picked, so the Ticket walks forward
+  laisso events              print each Event (a Ticket arrived at a Stage, ...) as one JSON line, live,
+                            until laisso stops; experimental
   laisso doctor              list the tools Laisso needs, whether each is found and logged in
   laisso skill install       copy the Laisso skills to where Claude Code and Codex look for skills
 options:
@@ -124,6 +127,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "route":
       return route({ portFlag, name: rest[0], note: typeof values.note === "string" ? values.note : undefined, clear: Boolean(values.clear), json: Boolean(values.json) });
+    case "events":
+      return events({ portFlag });
     case "doctor":
       return doctor({ json: Boolean(values.json) });
     case "setup":

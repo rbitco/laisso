@@ -3,6 +3,8 @@ import type { UpgradePlan, VersionUpgrade } from "../session/upgrade.ts";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { Changes, Change } from "../server/changes.ts";
+import { inOrder, type EventStream } from "../events/stream.ts";
+import { EVENT_FORMAT } from "../events/event.ts";
 import { ConfigError, patchConfigText, writeProfileText, deleteProfileText, repoDefaultText, profileNamers, applyLive, RESTART_KEYS, parseConfig, currentConfig, prListsBlock, prListsText, type Config } from "../server/config.ts";
 import type { PrLists } from "../prs/lists.ts";
 import type { LaissoHome } from "../server/home.ts";
@@ -67,6 +69,8 @@ export interface AppDeps {
   budgets: Budgets;
   queue: Queue;
   changes: Changes;
+  /** What happens to Tickets, announced to `laisso events` and anyone else listening (CONTEXT.md: Event). */
+  events: EventStream;
   /** The Pull Requests page's lists, cached in memory for every tab. */
   prLists: PrLists;
   dashboard: Dashboard;
@@ -172,6 +176,27 @@ export function createApp(deps: AppDeps): Hono {
       if (timer) clearTimeout(timer);
     }),
   );
+  // Events (CONTEXT.md: Event) as Server-Sent Events, for `laisso events` and any other listener. Unlike /api/events,
+  // each one says what happened, in full: the SSE event is its kind, the data its JSON. Live only: a listener hears
+  // what happens while it is connected, after a "hello" {version} that says it is. Experimental (LASSO-269).
+  app.get("/api/event-stream", (c) =>
+    streamSSE(c, async (stream) => {
+      let finish!: () => void;
+      const finished = new Promise<void>((resolve) => (finish = resolve));
+      const write = inOrder(
+        (event) => (stream.aborted || stream.closed ? Promise.resolve() : stream.writeSSE({ event: event.kind, id: event.id, data: JSON.stringify(event) })),
+        () => finish(),
+      );
+      const unsubscribe = deps.events.subscribe(write, () => finish());
+      stream.onAbort(() => finish());
+      const keepalive = setInterval(() => void stream.write(": keepalive\n\n").catch(finish), EVENT_KEEPALIVE_MS);
+      await stream.writeSSE({ event: "hello", data: JSON.stringify({ version: EVENT_FORMAT }) });
+      await finished;
+      unsubscribe();
+      clearInterval(keepalive);
+    }),
+  );
+
   // Check now also refreshes every PR List, whether or not a Tick is already running to join.
   app.post("/api/check-now", async (c) => {
     await deps.prLists.checkNow();
