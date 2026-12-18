@@ -26,7 +26,7 @@ export function parseFilter(asked: { tickets?: string[]; kinds?: string[]; stage
 
 /** The Stage an Event is about. */
 export function stageOf(event: LaissoEvent): string {
-  return event.ticket.stage;
+  return event.kind === "session.ended" ? event.session.stage : event.ticket.stage;
 }
 
 /** Whether `filter` lets `event` through. */

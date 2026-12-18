@@ -43,6 +43,15 @@ describe("an Event filter", () => {
   });
 });
 
+describe("a Session's end", () => {
+  it("matches the Stage the Session worked, not where the Ticket has gone since", () => {
+    const ticket = { id: "01JCCCCCCCCCCCCCCCCCCC3333", reference: null, name: null, repo: "app", pipeline: "default", stage: "ship", branch: "b", worktree: "/w" } as unknown as TicketRow;
+    const ended = buildEvent(ticket, { kind: "session.ended", session: { id: "s", stage: "review", round: 1, mode: "headless", outcome: "succeeded", endedBy: "outcome", endedReason: null, finalMessage: null } }, ctx);
+    expect(matches(filter({ stages: ["review"] }), ended)).toBe(true);
+    expect(matches(filter({ stages: ["ship"] }), ended)).toBe(false);
+  });
+});
+
 describe("what a listener asks for", () => {
   it("drops blanks and keeps the rest", () => {
     expect(parseFilter({ tickets: [" LASSO-12 ", ""], kinds: ["arrived"] })).toEqual({ filter: { tickets: ["LASSO-12"], kinds: ["arrived"], stages: [] } });

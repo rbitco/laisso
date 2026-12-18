@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
-import { startLaissoWithRepos, runCli, makeHome, freePort, serverEnv, waitFor, type Laisso } from "./harness.ts";
+import { startLaissoWithRepos, runCli, makeHome, freePort, serverEnv, waitFor, claudeFixture, type Laisso } from "./harness.ts";
 import type { IntakeResult, TicketDetail } from "../src/api/views.ts";
 import type { LaissoEvent } from "../src/events/event.ts";
 
@@ -81,6 +81,25 @@ describe("laisso events", () => {
     const of = (id: string) => listener.events().filter((e) => e.ticket.id === id).map((e) => [e.kind, e.ticket.stage]);
     expect(of(finished.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["arrived", "review"], ["done", "review"]]);
     expect(of(dropped.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["abandoned", "implement"]]);
+  });
+
+  it("tells each Session's end with its Outcome, before the arrival it leads to", async () => {
+    const { laisso } = await startLaissoWithRepos({ app: { pipeline: "auto" } }, {}, { auto: `stages:
+  - name: implement
+    prompt: Do the work.
+  - name: review
+    human: true
+    prompt: Review it.
+` });
+    running.push(laisso);
+    const listener = await listen(laisso);
+    await laisso.runner.script({ stdout: claudeFixture("success.json") });
+    const ticket = await laisso.api<IntakeResult>("/api/tickets", { method: "POST", body: JSON.stringify({ input: "Add dark mode", repo: "app", pipeline: "auto" }) });
+    await laisso.api("/api/check-now", { method: "POST" });
+    const ended = await listener.seen("the Session's end", (e) => e.kind === "session.ended");
+    expect(ended).toMatchObject({ ticket: { id: ticket.id }, session: { stage: "implement", mode: "headless", outcome: "succeeded", endedBy: "outcome", round: null } });
+    await listener.seen("the arrival at review", (e) => e.kind === "arrived" && e.ticket.stage === "review");
+    expect(listener.events().map((e) => e.kind)).toEqual(["intaken", "arrived", "session.ended", "arrived"]);
   });
 
   it("announces nothing for a Tick that moves no Ticket", async () => {

@@ -118,7 +118,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
   const eventContext = { baseUrl: `http://localhost:${config.port}` };
   const happened = (fact: Fact) => {
     try {
-      events.announce(eventOf(fact, eventContext));
+      const event = eventOf(fact, eventContext, (id) => tickets.get(id));
+      if (event) events.announce(event);
     } catch (error) {
       // An Event that cannot be told must never fail the write it belongs to.
       log.warn("event.failed", { kind: fact.kind, error: error instanceof Error ? error.message : String(error) });
@@ -134,7 +135,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   }
   if (migrated.config || migrated.pipelines.length || migratedVersions.versions) log.info("migrated", { config: migrated.config, pipelines: migrated.pipelines.join(",") || null, versions: migratedVersions.versions });
   versions.pinUnpinned(tickets, home.pipelinesDir);
-  const sessions = new Sessions(store.db, ticketChanged);
+  const sessions = new Sessions(store.db, ticketChanged, happened);
   const visits = new Visits(store.db, ticketChanged);
   const feedback = new Feedback(store.db, ticketChanged);
   // Each repo's GitHub owner/name, read from its checkout's origin. The read is async and PrLinks asks synchronously,

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { buildEvent, eventOf, EVENT_FORMAT } from "../src/events/event.ts";
 import type { TicketRow } from "../src/store/tickets.ts";
 import type { VisitRow } from "../src/store/visits.ts";
+import type { SessionRow } from "../src/store/sessions.ts";
 
 // The Event format (CONTEXT.md: Event; LASSO-269): what a listener reads, built from what the store reported.
 const ctx = { baseUrl: "http://localhost:7433", now: new Date("2026-12-18T10:00:00.000Z"), id: "01EVENT" };
@@ -62,6 +63,29 @@ describe("a Ticket's Intake and end", () => {
       const e = eventOf({ kind, ticket: ticket() }, ctx);
       expect(e).toEqual({ id: "01EVENT", time: ctx.now.toISOString(), version: EVENT_FORMAT, kind, ticket: expect.objectContaining({ id: "01TICKET", stage: "review" }) });
     }
+  });
+});
+
+describe("a Session's end", () => {
+  const session = (over: Partial<SessionRow> = {}): SessionRow =>
+    ({ id: "01SESSION", ticket: "01TICKET", stage: "review", round: null, mode: "headless", outcome: "succeeded", ended_by: "outcome", ended_reason: null, final_message: "All done.", ...over }) as SessionRow;
+
+  it("carries its Stage, mode, Outcome and final message", () => {
+    const e = eventOf({ kind: "session.ended", session: session() }, ctx, () => ticket({ stage: "ship" }));
+    expect(e).toMatchObject({
+      kind: "session.ended",
+      ticket: { id: "01TICKET", stage: "ship" },
+      session: { id: "01SESSION", stage: "review", round: null, mode: "headless", outcome: "succeeded", endedBy: "outcome", endedReason: null, finalMessage: "All done." },
+    });
+  });
+
+  it("names the Round a repeating Stage's Session worked, and a human's end has no Outcome", () => {
+    expect(eventOf({ kind: "session.ended", session: session({ round: 3 }) }, ctx, () => ticket())).toMatchObject({ session: { round: 3 } });
+    expect(eventOf({ kind: "session.ended", session: session({ mode: "terminal", outcome: null, ended_by: "human", ended_reason: "stop" }) }, ctx, () => ticket())).toMatchObject({ session: { outcome: null, endedBy: "human", endedReason: "stop" } });
+  });
+
+  it("is not told when its Ticket cannot be found", () => {
+    expect(eventOf({ kind: "session.ended", session: session() }, ctx, () => null)).toBeNull();
   });
 });
 

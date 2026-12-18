@@ -1,6 +1,8 @@
 import type { Fact } from "../store/facts.ts";
 import type { TicketRow } from "../store/tickets.ts";
 import type { ArrivedBy, ChosenBy } from "../store/visits.ts";
+import type { EndedReason, SessionMode } from "../store/sessions.ts";
+import type { OutcomeStatus } from "../runner/adapter.ts";
 import { ulid } from "../ulid.ts";
 
 /**
@@ -10,7 +12,7 @@ import { ulid } from "../ulid.ts";
 export const EVENT_FORMAT = 1;
 
 /** Every kind of Event, in the order a Ticket usually meets them. */
-export const EVENT_KINDS = ["intaken", "arrived", "done", "abandoned"] as const;
+export const EVENT_KINDS = ["intaken", "arrived", "session.ended", "done", "abandoned"] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -43,8 +45,26 @@ export interface ArrivedDetail {
   visit: number;
 }
 
+/** A Session ended, with its Outcome (CONTEXT.md: Session, Outcome). */
+export interface SessionDetail {
+  id: string;
+  /** The Stage it worked, which may differ from the Ticket's Stage by the time the Event is read. */
+  stage: string;
+  /** The Round it worked, in a repeating Stage; null elsewhere. */
+  round: number | null;
+  /** headless or terminal for a Runner, action for an Action. */
+  mode: SessionMode;
+  /** Its Outcome; null when a human ended it rather than the Runner, as `endedBy` says. */
+  outcome: OutcomeStatus | null;
+  endedBy: "outcome" | "human" | null;
+  /** Why it was cut short, when it was: shutdown, wall_time, abandon or stop. */
+  endedReason: EndedReason | null;
+  /** The Outcome's final message, or what the human's end left. */
+  finalMessage: string | null;
+}
+
 /** What one kind of Event says beyond the fields every Event carries. */
-export type EventBody = { kind: "intaken" } | { kind: "arrived"; arrived: ArrivedDetail } | { kind: "done" } | { kind: "abandoned" };
+export type EventBody = { kind: "intaken" } | { kind: "arrived"; arrived: ArrivedDetail } | { kind: "session.ended"; session: SessionDetail } | { kind: "done" } | { kind: "abandoned" };
 
 /** One Event: who, when and what, in the format a listener reads. */
 export type LaissoEvent = { id: string; time: string; version: typeof EVENT_FORMAT; ticket: EventTicket } & EventBody;
@@ -78,9 +98,15 @@ export function buildEvent(ticket: TicketRow, body: EventBody, ctx: EventContext
   return { id: ctx.id ?? ulid(now.getTime()), time: now.toISOString(), version: EVENT_FORMAT, kind, ticket: eventTicket(ticket, ctx.baseUrl), ...detail } as LaissoEvent;
 }
 
-/** The Event a Fact the store reported becomes. */
-export function eventOf(fact: Fact, ctx: EventContext): LaissoEvent {
+/** The Event a Fact the store reported becomes; null when its Ticket cannot be found. `ticketOf` looks one up. */
+export function eventOf(fact: Fact, ctx: EventContext, ticketOf: (id: string) => TicketRow | null = () => null): LaissoEvent | null {
   switch (fact.kind) {
+    case "session.ended": {
+      const ticket = ticketOf(fact.session.ticket);
+      if (!ticket) return null;
+      const s = fact.session;
+      return buildEvent(ticket, { kind: "session.ended", session: { id: s.id, stage: s.stage, round: s.round, mode: s.mode, outcome: s.outcome, endedBy: s.ended_by, endedReason: s.ended_reason, finalMessage: s.final_message } }, ctx);
+    }
     case "intaken":
     case "done":
     case "abandoned":
