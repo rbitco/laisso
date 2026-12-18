@@ -56,6 +56,15 @@ describe("an Event", () => {
   });
 });
 
+describe("a Ticket's Intake and end", () => {
+  it("carry only what every Event carries", () => {
+    for (const kind of ["intaken", "done", "abandoned"] as const) {
+      const e = eventOf({ kind, ticket: ticket() }, ctx);
+      expect(e).toEqual({ id: "01EVENT", time: ctx.now.toISOString(), version: EVENT_FORMAT, kind, ticket: expect.objectContaining({ id: "01TICKET", stage: "review" }) });
+    }
+  });
+});
+
 describe("an arrival", () => {
   it("at Intake has no Stage it came from", () => {
     const e = eventOf({ kind: "arrived", ticket: ticket({ stage: "grill" }), visit: visit({ stage: "grill", arrived_by: "intake" }), from: null }, ctx);

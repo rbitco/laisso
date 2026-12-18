@@ -93,7 +93,7 @@ export class Tickets {
   private prerequisites: Prerequisites;
   private happened: Happened;
 
-  /** `changed` hears of every write, after it lands; `happened` hears each arrival at a Stage, after its write lands. */
+  /** `changed` hears of every write, after it lands; `happened` hears each Intake, arrival at a Stage and end, after its write lands. */
   constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined, happened: Happened = nothingHappened) {
     this.db = db;
     this.changed = changed;
@@ -118,6 +118,7 @@ export class Tickets {
     });
     this.changed(ticket.id);
     const row = this.get(ticket.id)!;
+    this.happened({ kind: "intaken", ticket: row });
     this.happened({ kind: "arrived", ticket: row, visit, from: null });
     return row;
   }
@@ -248,11 +249,15 @@ export class Tickets {
   }
 
   update(id: string, patch: Partial<Omit<TicketRow, "id" | "created_at">>, now: string = new Date().toISOString()): TicketRow {
+    const was = patch.state !== undefined ? this.get(id)?.state : undefined;
     const entries = Object.entries({ ...patch, updated_at: now });
     const sets = entries.map(([k]) => `${k} = ?`).join(", ");
     this.db.prepare(`UPDATE tickets SET ${sets} WHERE id = ?`).run(...entries.map(([, v]) => v as string | number | null), id);
     this.changed(id);
-    return this.get(id)!;
+    const row = this.get(id)!;
+    // A Ticket ends once: done or Abandoned, from active.
+    if (was === "active" && (row.state === "done" || row.state === "abandoned")) this.happened({ kind: row.state, ticket: row });
+    return row;
   }
 }
 

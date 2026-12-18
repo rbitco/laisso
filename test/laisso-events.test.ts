@@ -61,9 +61,26 @@ describe("laisso events", () => {
 
     await pull(laisso, ticket.id, "done");
     const second = await listener.seen("the arrival at review", (e) => e.kind === "arrived" && e.ticket.stage === "review");
-    expect(second.arrived).toMatchObject({ from: "implement", by: "walk", visit: 1 });
+    expect(second).toMatchObject({ kind: "arrived" });
+    expect((second as Extract<LaissoEvent, { kind: "arrived" }>).arrived).toMatchObject({ from: "implement", by: "walk", visit: 1 });
     expect(listener.lines().every((line) => !line.includes("\n"))).toBe(true);
     expect(new Set(listener.events().map((e) => e.id)).size).toBe(listener.events().length);
+  });
+
+  it("tells a Ticket's Intake before its first arrival, and its end once", async () => {
+    const laisso = await laissoWith();
+    const listener = await listen(laisso);
+    const finished = await admit(laisso, "Add dark mode");
+    const dropped = await admit(laisso, "Add light mode");
+    await pull(laisso, finished.id, "done");
+    await pull(laisso, finished.id, "done");
+    await pull(laisso, dropped.id, "abandon");
+    await listener.seen("the done Ticket", (e) => e.kind === "done");
+    await listener.seen("the Abandoned Ticket", (e) => e.kind === "abandoned");
+    await new Promise((r) => setTimeout(r, 200));
+    const of = (id: string) => listener.events().filter((e) => e.ticket.id === id).map((e) => [e.kind, e.ticket.stage]);
+    expect(of(finished.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["arrived", "review"], ["done", "review"]]);
+    expect(of(dropped.id)).toEqual([["intaken", "implement"], ["arrived", "implement"], ["abandoned", "implement"]]);
   });
 
   it("announces nothing for a Tick that moves no Ticket", async () => {

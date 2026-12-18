@@ -10,7 +10,7 @@ import { ulid } from "../ulid.ts";
 export const EVENT_FORMAT = 1;
 
 /** Every kind of Event, in the order a Ticket usually meets them. */
-export const EVENT_KINDS = ["arrived"] as const;
+export const EVENT_KINDS = ["intaken", "arrived", "done", "abandoned"] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -44,7 +44,7 @@ export interface ArrivedDetail {
 }
 
 /** What one kind of Event says beyond the fields every Event carries. */
-export type EventBody = { kind: "arrived"; arrived: ArrivedDetail };
+export type EventBody = { kind: "intaken" } | { kind: "arrived"; arrived: ArrivedDetail } | { kind: "done" } | { kind: "abandoned" };
 
 /** One Event: who, when and what, in the format a listener reads. */
 export type LaissoEvent = { id: string; time: string; version: typeof EVENT_FORMAT; ticket: EventTicket } & EventBody;
@@ -81,6 +81,10 @@ export function buildEvent(ticket: TicketRow, body: EventBody, ctx: EventContext
 /** The Event a Fact the store reported becomes. */
 export function eventOf(fact: Fact, ctx: EventContext): LaissoEvent {
   switch (fact.kind) {
+    case "intaken":
+    case "done":
+    case "abandoned":
+      return buildEvent(fact.ticket, { kind: fact.kind }, ctx);
     case "arrived":
       return buildEvent(
         fact.ticket,
