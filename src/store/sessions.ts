@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { OutcomeStatus } from "../runner/adapter.ts";
 import type { RunnerName } from "../pipeline/load.ts";
 import type { Effort, Permission, ProfileSettings } from "../server/config.ts";
+import { nothingHappened, type Happened } from "./facts.ts";
 
 export type SessionMode = "headless" | "terminal" | "action";
 
@@ -62,8 +63,11 @@ export class Sessions {
   private db: DatabaseSync;
   private changed: (ticket: string) => void;
 
-  /** `changed` hears the Ticket of every Session written, after the write lands. */
-  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined) {
+  private happened: Happened;
+
+  /** `changed` hears the Ticket of every Session written, after the write lands; `happened` hears each Session that ends. */
+  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined, happened: Happened = nothingHappened) {
+    this.happened = happened;
     this.db = db;
     this.changed = changed;
   }
@@ -121,14 +125,17 @@ export class Sessions {
   }
 
   end(id: string, end: SessionEnd, now: string = new Date().toISOString()): SessionRow {
-    this.db
+    const { changes } = this.db
       .prepare(
         `UPDATE sessions SET ended_at = ?, ended_by = ?, ended_reason = ?, outcome = ?, final_message = ?, usage = ?, cost_usd = ?, transcript_path = ?,
            runner_session_id = COALESCE(?, runner_session_id), pid = NULL
          WHERE id = ? AND ended_at IS NULL`,
       )
       .run(now, end.ended_by, end.ended_reason, end.outcome, end.final_message, end.usage, end.cost_usd, end.transcript_path, end.runner_session_id ?? null, id);
-    return this.touched(id);
+    const row = this.touched(id);
+    // A Session ends once: a second end finds it ended and writes nothing.
+    if (Number(changes) > 0) this.happened({ kind: "session.ended", session: row });
+    return row;
   }
 
   /**

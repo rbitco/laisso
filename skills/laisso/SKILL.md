@@ -1,6 +1,6 @@
 ---
 name: laisso
-description: Set up or edit Laisso, the tool that drives Tickets through Pipelines of Stages with coding-agent Runners. Use when writing or changing Laisso's config.yaml (repos and their trackers, Actions, Agent Profiles, Runners, Budget), writing or changing a Pipeline or its Stages, diagnosing why a Laisso Ticket is Flagged, linking a PR to a Ticket with `laisso pr` (including from inside a Laisso Session), or starting a review of someone else's PR with `laisso add --pr`.
+description: Set up or edit Laisso, the tool that drives Tickets through Pipelines of Stages with coding-agent Runners. Use when writing or changing Laisso's config.yaml (repos and their trackers, Actions, Agent Profiles, Runners, Budget), writing or changing a Pipeline or its Stages, diagnosing why a Laisso Ticket is Flagged, linking a PR to a Ticket with `laisso pr` (including from inside a Laisso Session), starting a review of someone else's PR with `laisso add --pr`, or writing a script that reacts to Tickets with `laisso events`.
 ---
 
 # Laisso
@@ -36,6 +36,9 @@ Laisso uses them; say them that way to the user.
      [examples/github/](examples/github/) and [examples/jira/](examples/jira/)
    - A Flagged Ticket: [flags.md](flags.md)
    - A Gated Ticket, waiting on its Prerequisites (`laisso add --after`, with `@merged`, `@done` or `@stage:<name>`, and `@gates:<stage>` to gate a later Stage), and adding or removing them after Intake (`laisso after <ticket> add|remove`): [prs.md](prs.md#waiting-on-another-ticket)
+   - A script that should run when a Ticket reaches a Stage, needs a human,
+     or ends (`laisso events`), and whether it belongs in a Pipeline as an
+     Action Stage instead: [events.md](events.md)
    - A Ticket's PRs, Owned and Referenced, `laisso pr`, `laisso add --pr`, and the Target Branch PRs go into (`laisso add --target`, `laisso target`, `$LAISSO_BASE`): [prs.md](prs.md)
 4. **Check it.** Run `laisso doctor`. Done when it prints no config error,
    every needed tool is found and logged in, and each tool's "needed by"

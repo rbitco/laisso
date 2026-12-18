@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { Visits, type Arrival } from "./visits.ts";
 import { Upgrades, type UpgradeRow } from "./upgrades.ts";
 import { Prerequisites, type NewPrerequisite } from "./prerequisites.ts";
+import { nothingHappened, type Happened } from "./facts.ts";
 
 export type TicketState = "active" | "done" | "abandoned";
 
@@ -90,11 +91,13 @@ export class Tickets {
   private visits: Visits;
   private upgrades: Upgrades;
   private prerequisites: Prerequisites;
+  private happened: Happened;
 
-  /** `changed` hears of every write, after it lands. */
-  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined) {
+  /** `changed` hears of every write, after it lands; `happened` hears each Intake, arrival at a Stage and end, after its write lands. */
+  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined, happened: Happened = nothingHappened) {
     this.db = db;
     this.changed = changed;
+    this.happened = happened;
     this.visits = new Visits(db, changed);
     this.upgrades = new Upgrades(db);
     this.prerequisites = new Prerequisites(db, changed);
@@ -102,18 +105,22 @@ export class Tickets {
 
   /** A Ticket admitted at its first Stage, on its first Visit, with any Prerequisites it was given: all of it lands, or none. */
   insert(ticket: NewTicket, now: string = new Date().toISOString(), prerequisites: NewPrerequisite[] = []): TicketRow {
-    together(this.db, () => {
+    const visit = together(this.db, () => {
       this.db
         .prepare(
           `INSERT INTO tickets (id, repo, reference, origin, prompt, title, name, body, pipeline, pipeline_version, stage, state, branch, target_branch, worktree, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)`,
         )
         .run(ticket.id, ticket.repo, ticket.reference, ticket.origin, ticket.prompt, ticket.title, ticket.name ?? null, ticket.body, ticket.pipeline, ticket.pipeline_version, ticket.stage, ticket.branch, ticket.target_branch ?? null, ticket.worktree, now, now);
-      this.visits.arrive(ticket.id, ticket.pipeline_version, { stage: ticket.stage, arrived_by: "intake" }, now);
+      const first = this.visits.arrive(ticket.id, ticket.pipeline_version, { stage: ticket.stage, arrived_by: "intake" }, now);
       this.prerequisites.add(ticket.id, prerequisites, now);
+      return first;
     });
     this.changed(ticket.id);
-    return this.get(ticket.id)!;
+    const row = this.get(ticket.id)!;
+    this.happened({ kind: "intaken", ticket: row });
+    this.happened({ kind: "arrived", ticket: row, visit, from: null });
+    return row;
   }
 
   /**
@@ -121,12 +128,14 @@ export class Tickets {
    * A Round made due on the Visit left is dropped with it; each PR's watermark stays, so what it held is new on return.
    */
   arrive(id: string, arrival: Arrival, patch: Partial<Omit<TicketRow, "id" | "created_at" | "stage">> = {}, now: string = new Date().toISOString()): TicketRow {
-    return together(this.db, () => {
+    const { ticket, visit, from } = together(this.db, () => {
       const row = this.get(id)!;
       this.db.prepare(`UPDATE ticket_prs SET feedback_due = NULL WHERE ticket = ? AND feedback_due IS NOT NULL`).run(id);
-      this.visits.arrive(id, patch.pipeline_version !== undefined ? patch.pipeline_version : row.pipeline_version, arrival, now);
-      return this.update(id, { ...patch, stage: arrival.stage }, now);
+      const visit = this.visits.arrive(id, patch.pipeline_version !== undefined ? patch.pipeline_version : row.pipeline_version, arrival, now);
+      return { ticket: this.update(id, { ...patch, stage: arrival.stage }, now), visit, from: row.stage };
     });
+    this.happened({ kind: "arrived", ticket, visit, from });
+    return ticket;
   }
 
   /**
@@ -141,7 +150,7 @@ export class Tickets {
     patch: Partial<Omit<TicketRow, "id" | "created_at" | "stage" | "pipeline_version" | "profile_overrides">> = {},
     now: string = new Date().toISOString(),
   ): { ticket: TicketRow; upgrade: UpgradeRow } {
-    return together(this.db, () => {
+    const result = together(this.db, () => {
       const row = this.get(id)!;
       const current = this.visits.current(id)!;
       if (move.drop) this.visits.pick(id, null);
@@ -164,8 +173,10 @@ export class Tickets {
         { ...patch, pipeline_version: to.version, profile_overrides: Object.keys(kept).length ? JSON.stringify(kept) : null, ...(move.landing ? { stage: move.landing } : {}) },
         now,
       );
-      return { ticket, upgrade };
+      return { ticket, upgrade, landed, from: row.stage };
     });
+    if (result.landed) this.happened({ kind: "arrived", ticket: result.ticket, visit: result.landed, from: result.from });
+    return { ticket: result.ticket, upgrade: result.upgrade };
   }
 
   get(id: string): TicketRow | null {
@@ -238,11 +249,15 @@ export class Tickets {
   }
 
   update(id: string, patch: Partial<Omit<TicketRow, "id" | "created_at">>, now: string = new Date().toISOString()): TicketRow {
+    const was = patch.state !== undefined ? this.get(id)?.state : undefined;
     const entries = Object.entries({ ...patch, updated_at: now });
     const sets = entries.map(([k]) => `${k} = ?`).join(", ");
     this.db.prepare(`UPDATE tickets SET ${sets} WHERE id = ?`).run(...entries.map(([, v]) => v as string | number | null), id);
     this.changed(id);
-    return this.get(id)!;
+    const row = this.get(id)!;
+    // A Ticket ends once: done or Abandoned, from active.
+    if (was === "active" && (row.state === "done" || row.state === "abandoned")) this.happened({ kind: row.state, ticket: row });
+    return row;
   }
 }
 
