@@ -75,6 +75,34 @@ describe("laisso events", () => {
     expect(listener.events().filter((e) => e.kind === "arrived")).toEqual([]);
   });
 
+  it("hears only the Tickets, kinds and Stages it names", async () => {
+    const laisso = await laissoWith();
+    const one = await admit(laisso, "Add dark mode");
+    const two = await admit(laisso, "Add light mode");
+    const both = await listen(laisso, ["--ticket", one.id.slice(-8), "--ticket", two.id, "--kind", "arrived"]);
+    const reviews = await listen(laisso, ["--stage", "Review"]);
+    const justOne = await listen(laisso, ["--ticket", one.id, "--stage", "review"]);
+    await pull(laisso, one.id, "done");
+    await pull(laisso, two.id, "done");
+    await both.seen("two's arrival at review", (e) => e.ticket.id === two.id && e.ticket.stage === "review");
+    await reviews.seen("two's arrival at review", (e) => e.ticket.id === two.id);
+    await justOne.seen("one's arrival at review", (e) => e.ticket.id === one.id);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(both.events().map((e) => e.ticket.id).sort()).toEqual([one.id, two.id].sort());
+    expect(reviews.events().map((e) => e.ticket.stage)).toEqual(["review", "review"]);
+    expect(justOne.events().map((e) => [e.ticket.id, e.ticket.stage])).toEqual([[one.id, "review"]]);
+  });
+
+  it("refuses an unknown --kind, naming the kinds there are", async () => {
+    const laisso = await laissoWith();
+    const result = await runCli(["events", "--kind", "arived"], { home: laisso.home, pathDir: laisso.pathDir, port: laisso.port });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("no Event kind arived");
+    expect(result.stderr).toContain("arrived");
+    const res = await fetch(`${laisso.url}/api/event-stream?kind=arived`);
+    expect(res.status).toBe(400);
+  });
+
   it("exits 1 when Laisso stops, and does not reconnect", async () => {
     const laisso = await laissoWith();
     const listener = await listen(laisso);

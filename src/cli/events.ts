@@ -2,6 +2,10 @@ import { createClient, NotRunning } from "./client.ts";
 
 export interface EventsOptions {
   portFlag?: number;
+  /** Only these Tickets (id, short id or reference), kinds and Stages; each list is any-of, and all must match. */
+  tickets: string[];
+  kinds: string[];
+  stages: string[];
 }
 
 /**
@@ -13,7 +17,8 @@ export async function events(opts: EventsOptions): Promise<number> {
   const client = createClient(opts.portFlag);
   let res: Response;
   try {
-    res = await fetch(`${client.url}/api/event-stream`, { headers: { accept: "text/event-stream" } });
+    const query = new URLSearchParams([...opts.tickets.map((t) => ["ticket", t]), ...opts.kinds.map((k) => ["kind", k]), ...opts.stages.map((s) => ["stage", s])]).toString();
+    res = await fetch(`${client.url}/api/event-stream${query ? `?${query}` : ""}`, { headers: { accept: "text/event-stream" } });
     if (!res.headers.has("x-laisso-version")) throw new NotRunning();
   } catch {
     console.error(new NotRunning().message);
