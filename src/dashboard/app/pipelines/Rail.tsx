@@ -92,6 +92,12 @@ export interface PhaseBoxProps {
   dots: PhaseDot[];
   folded: boolean;
   onFold: () => void;
+  /** In the editor (LASSO-288): the name as an input, named `field`, that calls this on each keystroke. */
+  rename?: { field: string; onRename: (name: string) => void };
+  /** What loading would refuse in its name, shown under the header. */
+  error?: string | null;
+  /** Buttons at the header's end: Merge with <next>, Remove Phases. */
+  actions?: ReactNode;
   /** Its Stages, drawn on a line of their own; kept in the page while folded, only hidden. */
   children: ReactNode;
 }
@@ -100,14 +106,19 @@ export interface PhaseBoxProps {
  * One Phase of the Stage rail (LASSO-287): a header naming it, its Stage count and a fold toggle, over its Stages.
  * Folded, it shows a dot per Stage instead. Folding is the view's own and never saved.
  */
-export function PhaseBox({ name, count, through, dots, folded, onFold, children }: PhaseBoxProps) {
+export function PhaseBox({ name, count, through, dots, folded, onFold, rename, error, actions, children }: PhaseBoxProps) {
+  const label = name.trim() || "unnamed Phase";
   return (
-    <section className={folded ? "phase-box folded" : "phase-box"} data-role="phase-box" aria-label={name}>
+    <section className={folded ? "phase-box folded" : "phase-box"} data-role="phase-box" aria-label={label}>
       <header className="phase-head" title={through ? "through " + through : undefined}>
-        <button type="button" className="sm quiet phase-fold" data-role="phase-fold" aria-expanded={!folded} aria-label={(folded ? "unfold " : "fold ") + name} onClick={onFold}>
+        <button type="button" className="sm quiet phase-fold" data-role="phase-fold" aria-expanded={!folded} aria-label={(folded ? "unfold " : "fold ") + label} onClick={onFold}>
           {folded ? "▸" : "▾"}
         </button>
-        <span className="phase-name">{name}</span>
+        {rename ? (
+          <input className="phase-name" name={rename.field} value={name} aria-label="Phase name" aria-invalid={error ? true : undefined} onChange={(ev) => rename.onRename(ev.target.value)} />
+        ) : (
+          <span className="phase-name">{name}</span>
+        )}
         <span className="phase-count">{`${count} Stage${count === 1 ? "" : "s"}`}</span>
         {folded && (
           <span className="phase-dots" data-role="phase-dots">
@@ -116,7 +127,13 @@ export function PhaseBox({ name, count, through, dots, folded, onFold, children 
             ))}
           </span>
         )}
+        {actions && <span className="phase-actions">{actions}</span>}
       </header>
+      {error && (
+        <p className="phase-error" data-role="phase-error">
+          {error}
+        </p>
+      )}
       <div className="rail" hidden={folded}>
         {children}
       </div>

@@ -65,6 +65,8 @@ export interface Card {
  * Phase's; Save writes `from:` as the name of the first kept Stage there.
  */
 export interface DraftPhase {
+  /** Fixed for the draft's life, so a box keeps its fold through a rename, split or merge. */
+  id: number;
   name: string;
   /** The index in `cards` of its first card; the first Phase's is always 0. */
   at: number;
@@ -195,7 +197,7 @@ export function draftOf(pipeline: PipelineView, reuse: ReuseRow[] | null = null)
 function phasesAt(phases: Phase[], cards: Card[]): DraftPhase[] {
   const at = phases.flatMap((p) => {
     const i = cards.findIndex((c) => !c.removed && c.stage.name === p.from);
-    return i < 0 ? [] : [{ name: p.name, at: i }];
+    return i < 0 ? [] : [{ id: ++ids, name: p.name, at: i }];
   });
   return tidyPhases(at, cards.length);
 }
@@ -209,6 +211,7 @@ function tidyPhases(phases: DraftPhase[], length: number): DraftPhase[] {
 
 /** One box of the editor: a Phase's name and the cards it holds, by index in `cards`. */
 export interface PhaseSpan {
+  id: number;
   name: string;
   first: number;
   last: number;
@@ -216,7 +219,7 @@ export interface PhaseSpan {
 
 /** The draft's Phases as runs of cards; empty when it has none. */
 export function phaseSpans(draft: PipelineDraft): PhaseSpan[] {
-  return draft.phases.map((p, i) => ({ name: p.name, first: p.at, last: (draft.phases[i + 1]?.at ?? draft.cards.length) - 1 }));
+  return draft.phases.map((p, i) => ({ id: p.id, name: p.name, first: p.at, last: (draft.phases[i + 1]?.at ?? draft.cards.length) - 1 }));
 }
 
 /** The name a card's Stage saves under, as from: names it. */
@@ -229,8 +232,82 @@ function savedName(card: Card): string {
 export function savedPhases(draft: PipelineDraft): Phase[] {
   return phaseSpans(draft).flatMap((span) => {
     const first = draft.cards.slice(span.first, span.last + 1).find((c) => !c.removed);
-    return first ? [{ name: span.name, from: savedName(first) }] : [];
+    return first ? [{ name: span.name.trim(), from: savedName(first) }] : [];
   });
+}
+
+/** Whether cards `first` to `last` hold a Stage that is kept, so a Phase over them has something to show. */
+const holdsKept = (cards: Card[], first: number, last: number) => cards.slice(first, last + 1).some((c) => !c.removed);
+
+/** "Phase n" for a new Phase at place `k` among them, counting on past names taken. */
+function placeholder(phases: DraftPhase[], k: number): string {
+  let n = k + 1;
+  while (phases.some((p) => p.name.trim() === `Phase ${n}`)) n++;
+  return `Phase ${n}`;
+}
+
+/** The draft grouped into one Phase over every Stage (LASSO-288). */
+export function groupPhases(draft: PipelineDraft): PipelineDraft {
+  return draft.phases.length ? draft : { ...draft, phases: [{ id: ++ids, name: "Phase 1", at: 0 }] };
+}
+
+/** The draft with no Phases: "Remove Phases". */
+export function ungroupPhases(draft: PipelineDraft): PipelineDraft {
+  return { ...draft, phases: [] };
+}
+
+/** Whether a new Phase can start at card `at`: inside a box, not at its top, with a kept Stage on each side. */
+export function canSplit(draft: PipelineDraft, at: number): boolean {
+  const span = phaseSpans(draft).find((s) => s.first < at && at <= s.last);
+  return !!span && holdsKept(draft.cards, span.first, at - 1) && holdsKept(draft.cards, at, span.last);
+}
+
+/** The draft with a new Phase, named "Phase n", starting at card `at`; the box it was in keeps the cards above. */
+export function splitPhase(draft: PipelineDraft, at: number): PipelineDraft {
+  if (!canSplit(draft, at)) return draft;
+  const k = draft.phases.filter((p) => p.at < at).length;
+  const phases = [...draft.phases];
+  phases.splice(k, 0, { id: ++ids, name: placeholder(draft.phases, k), at });
+  return { ...draft, phases };
+}
+
+/** The draft with Phase `k` renamed; checked on Save, not here. */
+export function renamePhase(draft: PipelineDraft, k: number, name: string): PipelineDraft {
+  return { ...draft, phases: draft.phases.map((p, i) => (i === k ? { ...p, name } : p)) };
+}
+
+/** The draft without Phase `k`: its Stages join the Phase before, or the next for the first. */
+export function removePhase(draft: PipelineDraft, k: number): PipelineDraft {
+  return { ...draft, phases: tidyPhases(draft.phases.filter((_, i) => i !== k), draft.cards.length) };
+}
+
+/** The draft with Phase `k + 1` merged into Phase `k`: "Merge with <next>". */
+export function mergePhase(draft: PipelineDraft, k: number): PipelineDraft {
+  return k + 1 < draft.phases.length ? removePhase(draft, k + 1) : draft;
+}
+
+/**
+ * What loading would refuse in each Phase's name, worded as the loader words it (src/pipeline/load.ts), or null;
+ * `pipeline` is the Pipeline's name. A name used twice is marked on each Phase that has it.
+ */
+export function phaseErrors(draft: PipelineDraft, pipeline: string): Array<string | null> {
+  const names = draft.phases.map((p) => p.name.trim());
+  return names.map((name, k) => {
+    if (!name) return `Pipeline ${pipeline} phase ${k + 1} needs a name`;
+    if (names.filter((n) => n === name).length > 1) return `Pipeline ${pipeline} has two Phases named ${name}`;
+    return null;
+  });
+}
+
+/**
+ * Throws a FieldError for the name loading would refuse first, a missing one before a twice-used one as the loader
+ * checks them; its field is `phase-name-<k>`.
+ */
+export function checkPhases(draft: PipelineDraft, pipeline: string): void {
+  const errors = phaseErrors(draft, pipeline);
+  const blank = draft.phases.findIndex((p) => !p.name.trim());
+  const k = blank >= 0 ? blank : errors.findIndex((e) => e !== null);
+  if (k >= 0) throw new FieldError(null, `phase-name-${k}`, errors[k]!);
 }
 
 /** The draft with a new blank Stage of `kind` after card `after`, in that card's Phase. */

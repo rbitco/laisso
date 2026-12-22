@@ -319,7 +319,7 @@ describe("a Pipeline with Phases (LASSO-287)", () => {
     await showPage("default");
     await screen.findByText("Pipeline settings");
     const boxes = [...document.querySelectorAll<HTMLElement>('[data-role="phase-box"]')];
-    expect(boxes.map((b) => b.querySelector(".phase-name")!.textContent)).toEqual(["Plan", "Tell"]);
+    expect(boxes.map((b) => b.querySelector<HTMLInputElement>("input.phase-name")!.value)).toEqual(["Plan", "Tell"]);
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "fold Plan" }));
     expect(boxes[0]!.querySelector('[data-role="phase-dots"] i')!.className).toBe("k-runner");
@@ -330,6 +330,26 @@ describe("a Pipeline with Phases (LASSO-287)", () => {
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(laisso.sent).toHaveLength(1));
     expect(laisso.sent[0]!.body).toEqual({ stages: { notify: { with: { status: "Done" } } } });
+  });
+
+  it("keeps Phase edits in the draft until Save, and a fresh visit drops them (LASSO-288)", async () => {
+    const laisso = fakeLaisso({ default: { text: DEFAULT_TEXT, pipeline: PHASED, problem: null } });
+    const view = await showPage("default");
+    await screen.findByText("Pipeline settings");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Merge with Tell" }));
+    await user.click(screen.getByRole("button", { name: "Remove Phases" }));
+    expect(document.querySelector('[data-role="phase-box"]')).toBeNull();
+    expect(laisso.sent).toEqual([]);
+    view.rerender(<PipelinesPage name="default" version={null} visit={2} />);
+    await waitFor(() => expect(document.querySelectorAll('[data-role="phase-box"]')).toHaveLength(2));
+    expect(screen.getByRole("button", { name: "Merge with Tell" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Merge with Tell" }));
+    await user.click(screen.getByRole("button", { name: "Remove Phases" }));
+    await user.click(screen.getByRole("button", { name: "+ Group Stages into Phases" }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(laisso.sent).toHaveLength(1));
+    expect(laisso.sent[0]!.body).toEqual({ phases: [{ name: "Phase 1", from: "plan" }] });
   });
 
   it("draws a Pipeline without Phases as today", async () => {

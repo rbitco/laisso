@@ -823,6 +823,15 @@ textarea.raw.pr-lists-yaml { min-height: 200px; }
 .phase-dots i.k-human { --k: var(--amber); }
 .phase-dots i.k-wait { --k: var(--wait); }
 .phase-dots i.k-action { --k: var(--muted); border-radius: 2px; background: var(--k); }
+.phase-box .phase-head input.phase-name { width: 16ch; min-width: 0; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; font: inherit; font-weight: 600; font-size: 14px; color: var(--ink); }
+.phase-box .phase-head input.phase-name:hover, .phase-box .phase-head input.phase-name:focus { border-color: var(--line); background: var(--bg); }
+.phase-box .phase-head input.phase-name[aria-invalid="true"] { border-color: var(--crit); background: var(--crit-bg); }
+.phase-box .phase-head .phase-actions { margin-left: auto; display: flex; gap: 6px; }
+.phase-error { margin: -4px 0 8px 34px; font-size: 12px; color: var(--crit); }
+.phase-split { position: relative; z-index: 1; display: flex; align-items: center; height: 16px; margin: -6px 0 2px 50px; }
+.phase-split button { opacity: 0; padding: 0 6px; font-size: 11px; transition: opacity 0.12s; }
+.phase-split:hover button, .phase-split button:focus-visible { opacity: 1; }
+.pipe-form > .phase-group { justify-self: start; margin: 0 0 8px; }
 /* The Ticket page's Phase stepper (LASSO-284): a row of tabs over the Metro, one per Phase, and a Back link. */
 .phase-stepper { display: grid; gap: 8px; margin-bottom: 10px; }
 .phase-tabs { display: flex; align-items: stretch; }

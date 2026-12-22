@@ -459,6 +459,18 @@ describe("Pipeline views and Phases", () => {
     expect(text).toContain("phases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: write\n");
     expect((await laisso.api<PipelineFile>("/api/pipelines/work")).pipeline!.phases).toEqual(phases);
   });
+
+  it("writes a new phases: list the editor sends, keeping comments and use:/include: entries, and removes it on null (LASSO-288)", async () => {
+    const BUG_FIX = "# Bug fixes. Keep this comment.\nstages:\n  - use: work.implement # borrowed\n  # triage after\n  - name: triage\n    prompt: Triage.\n  - include: work\n    skip: [ implement ]\n";
+    const laisso = await laissoWith({ work: WORK, "bug-fix": BUG_FIX });
+    const phases = [{ name: "Build", from: "implement" }, { name: "Write-up", from: "notes" }];
+    await laisso.api("/api/pipelines/bug-fix", { method: "PATCH", body: json({ phases }) });
+    const text = await pipelineText(laisso, "bug-fix");
+    expect(text).toBe(BUG_FIX + "phases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: notes\n");
+    expect((await laisso.api<PipelineFile>("/api/pipelines/bug-fix")).pipeline!.phases).toEqual(phases);
+    await laisso.api("/api/pipelines/bug-fix", { method: "PATCH", body: json({ phases: null }) });
+    expect(await pipelineText(laisso, "bug-fix")).toBe(BUG_FIX);
+  });
 });
 
 describe("config.yaml", () => {

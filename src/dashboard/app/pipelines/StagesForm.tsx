@@ -9,7 +9,7 @@ import { BreakConfirm, confirmQuery, wouldBreak, type Breaking } from "./BreakCo
 import { openProfileDrawer } from "../profiles/drawer.tsx";
 import { ProfileButton } from "../profiles/ProfileButton.tsx";
 import { firstLine, PhaseBox, RailStage, StagesHead, type StageKind } from "./Rail.tsx";
-import { actionKeys, addDraftStage, artifactKeys, changedFields, checkAction, FieldError, moveDraftStage, paramsOf, phaseSpans, pipelinePatch, removeDraftStage, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
+import { actionKeys, addDraftStage, artifactKeys, canSplit, changedFields, checkAction, checkPhases, FieldError, groupPhases, mergePhase, moveDraftStage, paramsOf, phaseErrors, phaseSpans, pipelinePatch, removeDraftStage, renamePhase, splitPhase, ungroupPhases, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
 
 /** A Pipeline file that loads, as the Stage editor takes it. */
 export type LoadedPipeline = PipelineFile & { pipeline: PipelineView };
@@ -123,7 +123,7 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
   const [busy, setBusy] = useState(false);
   const [breaking, setBreaking] = useState<Breaking | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
-  // The Phase boxes folded, by place; the view's own, never saved.
+  // The Phase boxes folded, by DraftPhase id; the view's own, never saved.
   const [folded, setFolded] = useState<number[]>([]);
   const form = useRef<HTMLFormElement>(null);
 
@@ -150,6 +150,7 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
     showNotice("");
     let patch;
     try {
+      checkPhases(draft, file.name);
       patch = pipelinePatch(pipeline, draft, params);
     } catch (error) {
       if (!(error instanceof FieldError)) throw error;
@@ -158,7 +159,7 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
       if (card !== null) setOpen((c) => c.open || c.id === card);
       const at = error.stage;
       // A folded box opens to show the field.
-      if (at !== null) setFolded((f) => f.filter((k) => !spans[k] || at < spans[k].first || at > spans[k].last));
+      if (at !== null) setFolded((f) => f.filter((id) => !spans.some((s) => s.id === id && s.first <= at && at <= s.last)));
       setFocus({ id: card, selector: `[name="${error.field}"]` });
       return;
     }
@@ -191,6 +192,7 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
   const spendDefault = config.budget.spend;
   const kept = draft.cards.filter((c) => !c.removed).length;
   const spans = phaseSpans(draft);
+  const nameErrors = phaseErrors(draft, file.name);
   let station = 0;
 
   // One Stage card and the + after it; `i` is its place among all the cards.
@@ -266,6 +268,13 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
             setFocus({ id: next.cards[i + 1]!.id, selector: ".stage-fields input, .stage-fields select" });
           }}
         />
+        {canSplit(draft, i + 1) && (
+          <div className="phase-split">
+            <button type="button" className="sm quiet" data-role="phase-split" title="start a new Phase at the Stage below" aria-label={`split here: a new Phase from ${stageTitle(draft.cards[i + 1]!)}`} onClick={() => edit((d) => splitPhase(d, i + 1))}>
+              ✂ Split here
+            </button>
+          </div>
+        )}
       </Fragment>
     );
   };
@@ -297,16 +306,30 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
           ? spans.map((span, k) => {
               const cards = draft.cards.slice(span.first, span.last + 1);
               const shown = cards.filter((c) => !c.removed);
-              const shut = folded.includes(k);
+              const shut = folded.includes(span.id);
+              const next = spans[k + 1];
               return (
                 <PhaseBox
-                  key={k}
+                  key={span.id}
                   name={span.name}
                   count={shown.length}
                   through={shown.length ? stageTitle(shown[shown.length - 1]!) : ""}
                   dots={shown.map((c) => ({ kind: cardKind(c), name: stageTitle(c) }))}
                   folded={shut}
-                  onFold={() => setFolded((f) => (shut ? f.filter((x) => x !== k) : [...f, k]))}
+                  onFold={() => setFolded((f) => (shut ? f.filter((x) => x !== span.id) : [...f, span.id]))}
+                  rename={{ field: `phase-name-${k}`, onRename: (name) => edit((d) => renamePhase(d, k, name)) }}
+                  error={nameErrors[k]}
+                  actions={
+                    next ? (
+                      <button type="button" className="sm quiet" data-role="phase-merge" title={`${next.name.trim() || "the next Phase"}'s Stages join ${span.name.trim() || "this Phase"}`} onClick={() => edit((d) => mergePhase(d, k))}>
+                        {"Merge with " + (next.name.trim() || "next")}
+                      </button>
+                    ) : spans.length === 1 ? (
+                      <button type="button" className="sm quiet" data-role="phase-remove" title="go back to no phases:" onClick={() => edit(ungroupPhases)}>
+                        Remove Phases
+                      </button>
+                    ) : null
+                  }
                 >
                   {cards.map((card, j) => stageCard(card, span.first + j))}
                 </PhaseBox>
@@ -314,13 +337,18 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
             })
           : draft.cards.map(stageCard)}
       </div>
+      {!spans.length && (
+        <button type="button" className="sm phase-group" data-role="phase-group" title="make one Phase over every Stage, to split and name" onClick={() => edit(groupPhases)}>
+          + Group Stages into Phases
+        </button>
+      )}
       {breaking && <BreakConfirm breaking={breaking} action="Save anyway" onCancel={() => setBreaking(null)} />}
       <div className="savebar">
         <button className={busy ? "primary busy" : "primary"} type="submit" disabled={busy}>
           Save changes
         </button>
         <span className="state">{dirty ? "Unsaved changes" : "No unsaved changes"}</span>
-        <span className="why">Blank fields fall back to their defaults. Added, moved and removed Stages apply on Save.</span>
+        <span className="why">Blank fields fall back to their defaults. Added, moved and removed Stages and Phase changes apply on Save.</span>
       </div>
     </form>
   );
