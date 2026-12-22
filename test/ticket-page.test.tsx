@@ -1273,3 +1273,132 @@ describe("a Stage's profile on the Ticket", () => {
     await waitFor(() => expect(detailReads(laisso, "A")).toBe(2));
   });
 });
+
+describe("the Phase stepper (LASSO-284)", () => {
+  const PHASES = [
+    { name: "Planning", from: "grill" },
+    { name: "Build", from: "implement" },
+    { name: "Ship", from: "open-pr" },
+  ];
+  const NAMES: Array<[string, string]> = [["grill", "Planning"], ["spec", "Planning"], ["plan", "Planning"], ["implement", "Build"], ["unit-tests", "Build"], ["open-pr", "Ship"], ["ci", "Ship"]];
+  const STAGES: TicketDetail["stages"] = NAMES.map(([name, phase]) => ({ name, kind: name === "ci" ? "wait" : "runner", label: name, human: false, phase, skippedAt: null }));
+  /** A seven-Stage Ticket in three Phases, at implement (Build), which a ci Route once sent back from Ship. */
+  const phased = (id: string, over: Partial<TicketDetail> = {}) =>
+    ticket(id, {
+      phases: PHASES,
+      stages: STAGES,
+      stage: { name: "implement", kind: "runner", label: "implement", human: false, index: 3, total: 7, repeat: false, override: null, phase: "Build" },
+      display: { state: "running", label: "Running", why: "implement is running" },
+      // Only each Visit's Stage matters to the stepper.
+      visits: ["grill", "spec", "plan", "implement", "unit-tests", "open-pr", "ci", "implement"].map((stage, i) => ({ id: i + 1, stage }) as TicketDetail["visits"][number]),
+      sessions: [
+        session({ ticket: id, id: "S3", stage: "implement", outcome: "failed" }),
+        session({ ticket: id, id: "S2", stage: "implement", outcome: "failed" }),
+        session({ ticket: id, id: "S1", stage: "plan" }),
+      ],
+      ...over,
+    });
+  const tab = (phase: string) => document.querySelector<HTMLButtonElement>(`[data-role="phases"] [data-phase="${phase}"]`)!;
+  const tabs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-role="phases"] [role="tab"]')];
+  const stations = () => [...document.querySelectorAll<SVGGElement>('[data-role="flow"] svg [data-stage]')].map((g) => g.dataset.stage);
+  const status = (phase: string) => tab(phase).querySelector('[data-role="phase-status"]')!.textContent;
+  const back = () => document.querySelector<HTMLButtonElement>('[data-role="phase-back"]');
+  const arcKeys = () => [...document.querySelectorAll<SVGGElement>('[data-role="flow"] [data-arc]')].map((g) => g.dataset.arc);
+
+  it("shows one tab per Phase with its status, progress bar and n of m Stages, opening on the Ticket's current Phase", async () => {
+    fakeLaisso([phased("A")]);
+    await showPage("A");
+    expect(tabs().map((b) => b.dataset.phase)).toEqual(["Planning", "Build", "Ship"]);
+    expect(tabs().map((b) => b.textContent)).toEqual(["Planningdone3 of 3 Stages", "Build● running0 of 2 Stages", "Shipvisited0 of 2 Stages"]);
+    expect(tab("Planning").querySelector<HTMLElement>(".phase-bar > span")!.style.width).toBe("100%");
+    expect(tab("Build").querySelector<HTMLElement>(".phase-bar > span")!.style.width).toBe("0%");
+    expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(back()).toBeNull();
+  });
+
+  it("says not yet for a Phase never reached, and needs you for a Ticket holding", async () => {
+    fakeLaisso([phased("A", { visits: [], display: { state: "holding", label: "Holding", why: "waiting for you" } })]);
+    await showPage("A");
+    expect(status("Build")).toBe("● needs you");
+    expect(status("Ship")).toBe("not yet");
+  });
+
+  it("keeps Flagged on the current Phase's tab while another Phase is shown", async () => {
+    fakeLaisso([phased("A", { display: { state: "flagged", label: "Flagged", why: "out of attempts" }, flag: { at: T0, reason: "attempts", detail: null } })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Ship"));
+    expect(tab("Ship").getAttribute("aria-selected")).toBe("true");
+    expect(status("Build")).toBe("● Flagged");
+    expect(tab("Build").querySelector<HTMLElement>('[data-role="phase-status"]')!.style.color).toBe("var(--crit)");
+  });
+
+  it("switches Phase on a tab click and offers Back to the current Phase while another is shown", async () => {
+    fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(stations()).toEqual(["implement", "unit-tests"]);
+    await user.click(tab("Planning"));
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+    expect(back()!.textContent).toBe("Back to Build");
+    expect(document.querySelector('[data-role="phases"] .phase-back')!.textContent).toContain("You're looking at Planning. The Ticket is in Build.");
+    await user.click(tab("Ship"));
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    await user.click(back()!);
+    expect(stations()).toEqual(["implement", "unit-tests"]);
+    expect(tab("Build").getAttribute("aria-selected")).toBe("true");
+    expect(back()).toBeNull();
+  });
+
+  it("draws the chosen Phase's Metro as today: done and current stations, orbits, arcs inside it, upgrade tags and the legend", async () => {
+    const route = (key: string, from: string, to: string): RouteArcView => ({ key, kind: "route", from, to, route: key, budget: { used: 1, limit: 3 }, spent: false, records: [] });
+    const upgrade: UpgradeView = { key: "upgrade:2", at: T0, from: 1, to: 2, stage: "unit-tests", landed: false, dropped: null, earlier: [] };
+    fakeLaisso([phased("A", { arcs: [route("retest", "unit-tests", "implement"), route("ci-failed", "ci", "implement")], upgrades: [upgrade] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    const node = (stage: string) => document.querySelector<SVGGElement>(`[data-role="flow"] [data-stage="${stage}"]`)!;
+    expect(node("implement").getAttribute("class")).toBe("node current");
+    expect(node("unit-tests").getAttribute("class")).toBe("node ahead");
+    // implement has had two attempts: its small orbit counts them.
+    expect(node("implement").querySelector(".orbit.attempts")).toBeTruthy();
+    // The Route inside Build is drawn; the one from Ship isn't, yet.
+    expect(arcKeys()).toEqual(["retest", "upgrade:2"]);
+    expect(document.querySelector('[data-role="flow"] .legend')).toBeTruthy();
+    await user.click(tab("Planning"));
+    expect(["grill", "spec", "plan"].map((s) => node(s).getAttribute("class"))).toEqual(["node done", "node done", "node done"]);
+    expect(arcKeys()).toEqual([]);
+    await user.click(tab("Ship"));
+    expect(node("open-pr").getAttribute("class")).toBe("node ahead");
+  });
+
+  it("filters Sessions to a station clicked in the chosen Phase", async () => {
+    fakeLaisso([phased("A")]);
+    await showRouted("#A");
+    const user = userEvent.setup();
+    const timeline = () => document.querySelector<HTMLElement>('[data-role="timeline"]')!;
+    await user.click(tab("Planning"));
+    await user.click(document.querySelector('[data-role="flow"] [data-stage="plan"]')!);
+    await waitFor(() => expect(within(timeline()).getByRole("heading").textContent).toBe("Sessions · plan"));
+    expect(location.hash).toBe("#A/stages/plan");
+    expect(tab("Planning").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("sends the Ticket to a Stage in another Phase from Send here on its station", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Ship"));
+    await user.hover(document.querySelector('[data-role="flow"] [data-stage="open-pr"]')!);
+    await user.click(document.querySelector<HTMLButtonElement>('[data-role="send-here"]')!);
+    await user.click(within(screen.getByRole("dialog", { name: "Send to open-pr" })).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(laisso.sent).toEqual([{ method: "POST", route: "/api/tickets/A/send", body: { stage: "open-pr" } }]));
+  });
+
+  it("shows today's Metro with no tabs when the Pipeline has no Phases", async () => {
+    fakeLaisso([ticket("A")]);
+    await showPage("A");
+    expect(document.querySelector('[data-role="phases"]')).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(stations()).toEqual(["plan", "implement"]);
+  });
+});

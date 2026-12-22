@@ -813,13 +813,30 @@ textarea.raw.pr-lists-yaml { min-height: 200px; }
 .phase-boxes { display: grid; gap: 10px; margin-bottom: 8px; }
 .phase-box { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 10px 0; }
 .phase-box.folded { padding-bottom: 8px; }
-.phase-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.phase-box .phase-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .phase-box.folded .phase-head { margin-bottom: 0; }
-.phase-head .phase-fold { width: 26px; padding: 0; }
-.phase-head .phase-name { font-weight: 600; font-size: 14px; color: var(--ink); }
-.phase-head .phase-count { font-size: 12px; color: var(--muted); }
+.phase-box .phase-head .phase-fold { width: 26px; padding: 0; }
+.phase-box .phase-head .phase-name { font-weight: 600; font-size: 14px; color: var(--ink); }
+.phase-box .phase-head .phase-count { font-size: 12px; color: var(--muted); }
 .phase-dots { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; }
 .phase-dots i { --k: var(--run); width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--k); }
 .phase-dots i.k-human { --k: var(--amber); }
 .phase-dots i.k-wait { --k: var(--wait); }
 .phase-dots i.k-action { --k: var(--muted); border-radius: 2px; background: var(--k); }
+/* The Ticket page's Phase stepper (LASSO-284): a row of tabs over the Metro, one per Phase, and a Back link. */
+.phase-stepper { display: grid; gap: 8px; margin-bottom: 10px; }
+.phase-tabs { display: flex; align-items: stretch; }
+.phase-tab { flex: 1 1 0; min-width: 0; display: grid; gap: 4px; padding: 8px 12px; text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 0; cursor: pointer; }
+.phase-tab + .phase-tab { border-left: 0; }
+.phase-tab:first-child { border-radius: 8px 0 0 8px; }
+.phase-tab:last-child { border-radius: 0 8px 8px 0; }
+.phase-tab:only-child { border-radius: 8px; }
+.phase-tab:hover { background: var(--surface2); }
+.phase-tab.on { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+.phase-tab .phase-head { display: flex; justify-content: space-between; gap: 6px; }
+.phase-tab .phase-head strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-tab .phase-status { font-size: 11px; white-space: nowrap; }
+.phase-tab .phase-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.phase-tab .phase-bar > span { display: block; height: 100%; background: var(--good); }
+.phase-tab .phase-count { font-size: 11px; color: var(--muted); }
+.phase-back { font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
