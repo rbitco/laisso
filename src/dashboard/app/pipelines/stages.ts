@@ -199,13 +199,18 @@ function phasesAt(phases: Phase[], cards: Card[]): DraftPhase[] {
     const i = cards.findIndex((c) => !c.removed && c.stage.name === p.from);
     return i < 0 ? [] : [{ id: ++ids, name: p.name, at: i }];
   });
-  return tidyPhases(at, cards.length);
+  return tidyPhases(at, cards);
 }
 
-/** Phases in order, each with at least one card, the first starting at the first card. */
-function tidyPhases(phases: DraftPhase[], length: number): DraftPhase[] {
+/**
+ * Phases in order, each holding a kept Stage, the first starting at the first card. A Phase left with none goes and
+ * its cards join the Phase before, or the next for the first (LASSO-289).
+ */
+function tidyPhases(phases: DraftPhase[], cards: Card[]): DraftPhase[] {
   const sorted = [...phases].sort((a, b) => a.at - b.at);
-  const kept = sorted.filter((p, i) => p.at < length && (sorted[i + 1]?.at ?? length) > p.at);
+  const end = (list: DraftPhase[], i: number) => (list[i + 1]?.at ?? cards.length) - 1;
+  const runs = sorted.filter((p, i) => p.at < cards.length && end(sorted, i) >= p.at);
+  const kept = runs.filter((p, i) => holdsKept(cards, p.at, end(runs, i)));
   return kept.map((p, i) => (i === 0 && p.at !== 0 ? { ...p, at: 0 } : p));
 }
 
@@ -278,7 +283,7 @@ export function renamePhase(draft: PipelineDraft, k: number, name: string): Pipe
 
 /** The draft without Phase `k`: its Stages join the Phase before, or the next for the first. */
 export function removePhase(draft: PipelineDraft, k: number): PipelineDraft {
-  return { ...draft, phases: tidyPhases(draft.phases.filter((_, i) => i !== k), draft.cards.length) };
+  return { ...draft, phases: tidyPhases(draft.phases.filter((_, i) => i !== k), draft.cards) };
 }
 
 /** The draft with Phase `k + 1` merged into Phase `k`: "Merge with <next>". */
@@ -317,20 +322,49 @@ export function addDraftStage(draft: PipelineDraft, after: number, kind: "runner
   return { ...draft, cards, phases: draft.phases.map((p) => (p.at > at ? { ...p, at: p.at + 1 } : p)) };
 }
 
-/**
- * The draft with card `id` moved `by` places. Boundaries stay where they are, so a Stage moved past one changes
- * Phase (LASSO-289 moves the boundary round it instead).
- */
-export function moveDraftStage(draft: PipelineDraft, id: number, by: -1 | 1): PipelineDraft {
-  return { ...draft, cards: moveStage(draft.cards, id, by) };
+/** The Phase boundary a move of card `i` by `by` would cross: the Phase it starts, or the next one; -1 for none. */
+function crossing(draft: PipelineDraft, i: number, by: -1 | 1): number {
+  return draft.phases.findIndex((p) => p.at !== 0 && p.at === (by === -1 ? i : i + 1));
 }
 
-/** The draft with card `id` removed or brought back; a new Stage that goes takes its place in its Phase with it. */
+/**
+ * Why card `id` can't move `by` places, or null when it can: a move across a Phase boundary that would leave the
+ * Phase it leaves with no kept Stage (LASSO-289).
+ */
+export function moveRefusal(draft: PipelineDraft, id: number, by: -1 | 1): string | null {
+  const i = draft.cards.findIndex((c) => c.id === id);
+  const k = crossing(draft, i, by);
+  if (k < 0) return null;
+  const span = phaseSpans(draft)[by === -1 ? k : k - 1]!;
+  const left = by === -1 ? holdsKept(draft.cards, i + 1, span.last) : holdsKept(draft.cards, span.first, i - 1);
+  const name = span.name.trim() || "its Phase";
+  return left ? null : `${name} would have no Stages left; merge it instead`;
+}
+
+/**
+ * The draft with card `id` moved `by` places. Inside a Phase it swaps with its neighbour; at a Phase's edge the
+ * Stage keeps its place and the boundary moves round it, so it joins the Phase before or after (LASSO-289).
+ * Refused, unchanged, when that would empty a Phase.
+ */
+export function moveDraftStage(draft: PipelineDraft, id: number, by: -1 | 1): PipelineDraft {
+  const i = draft.cards.findIndex((c) => c.id === id);
+  if (i + by < 0 || i + by >= draft.cards.length) return draft;
+  const k = crossing(draft, i, by);
+  if (k < 0) return { ...draft, cards: moveStage(draft.cards, id, by) };
+  if (moveRefusal(draft, id, by)) return draft;
+  return { ...draft, phases: draft.phases.map((p, j) => (j === k ? { ...p, at: p.at - by } : p)) };
+}
+
+/**
+ * The draft with card `id` removed or brought back. A new Stage goes at once and the boundaries after it close up; a
+ * saved one stays as a removed card, and Save writes its Phase from the next kept Stage. A Phase left with no kept
+ * Stage merges into the one before (LASSO-289).
+ */
 export function removeDraftStage(draft: PipelineDraft, id: number): PipelineDraft {
   const at = draft.cards.findIndex((c) => c.id === id);
   const cards = removeStage(draft.cards, id);
-  if (cards.length === draft.cards.length) return { ...draft, cards };
-  return { ...draft, cards, phases: tidyPhases(draft.phases.map((p) => (p.at > at ? { ...p, at: p.at - 1 } : p)), cards.length) };
+  const phases = cards.length === draft.cards.length ? draft.phases : draft.phases.map((p) => (p.at > at ? { ...p, at: p.at - 1 } : p));
+  return { ...draft, cards, phases: tidyPhases(phases, cards) };
 }
 
 /** A copied Stage's fields that now differ from its source's, by the editor's field keys: `rounds`, `with.status`, and so on. */

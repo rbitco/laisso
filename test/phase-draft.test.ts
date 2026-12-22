@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { PipelineView, StageFields } from "../src/api/views.ts";
-import { checkPhases, draftOf, FieldError, groupPhases, mergePhase, phaseErrors, phaseSpans, pipelinePatch, removePhase, renamePhase, savedPhases, splitPhase, ungroupPhases, type PipelineDraft } from "../src/dashboard/app/pipelines/stages.ts";
+import { addDraftStage, checkPhases, draftOf, FieldError, groupPhases, mergePhase, moveDraftStage, moveRefusal, removeDraftStage, phaseErrors, phaseSpans, pipelinePatch, removePhase, renamePhase, savedPhases, splitPhase, ungroupPhases, type PipelineDraft } from "../src/dashboard/app/pipelines/stages.ts";
 
 // The Pipeline editor's Phase draft (LASSO-288, LASSO-289): boundaries in the card list, and the phases: Save writes.
 
@@ -15,7 +15,7 @@ const PHASED: PipelineView = { profile: null, budget: {}, stages: STAGES, phases
 const PLAIN: PipelineView = { ...PHASED, phases: undefined };
 
 /** Each box as its name and the Stages in it, removed ones marked. */
-const boxes = (d: PipelineDraft) => phaseSpans(d).map((s) => [s.name, d.cards.slice(s.first, s.last + 1).map((c) => (c.removed ? "-" : "") + c.stage.name).join(" ")]);
+const boxes = (d: PipelineDraft) => phaseSpans(d).map((s) => [s.name, d.cards.slice(s.first, s.last + 1).map((c) => (c.removed ? "-" : "") + (c.stage.name || "new")).join(" ")]);
 
 describe("creating and editing Phases (LASSO-288)", () => {
   it("groups every Stage into one Phase, and writes it", () => {
@@ -79,5 +79,76 @@ describe("creating and editing Phases (LASSO-288)", () => {
     expect(phaseErrors(d, "default")).toEqual(["Pipeline default has two Phases named Ship", "Pipeline default phase 2 needs a name", "Pipeline default has two Phases named Ship"]);
     expect(() => checkPhases(d, "default")).toThrow(new FieldError(null, "phase-name-1", "Pipeline default phase 2 needs a name"));
     expect(() => checkPhases(draftOf(PHASED), "default")).not.toThrow();
+  });
+});
+
+describe("moving Phase boundaries (LASSO-289)", () => {
+  const id = (d: PipelineDraft, name: string) => d.cards.find((c) => c.stage.name === name)!.id;
+  const order = (d: PipelineDraft) => d.cards.map((c) => c.stage.name || "new").join(" ");
+  const move = (d: PipelineDraft, name: string, by: -1 | 1) => moveDraftStage(d, id(d, name), by);
+
+  it("moves a Phase's first Stage up into the Phase before, and its last down into the next, keeping run order", () => {
+    const d = draftOf(PHASED);
+    const upped = move(d, "ci", -1);
+    expect(order(upped)).toBe(order(d));
+    expect(boxes(upped)).toEqual([["Planning", "grill spec"], ["Build", "implement ci"], ["Ship", "notify"]]);
+    const downed = move(d, "spec", 1);
+    expect(order(downed)).toBe(order(d));
+    expect(boxes(downed)).toEqual([["Planning", "grill"], ["Build", "spec implement"], ["Ship", "ci notify"]]);
+    expect(savedPhases(move(upped, "spec", 1))).toEqual([PHASES[0], { name: "Build", from: "spec" }, { name: "Ship", from: "notify" }]);
+  });
+
+  it("refuses a move that would empty a Phase, saying why", () => {
+    const d = draftOf(PHASED);
+    expect(moveRefusal(d, id(d, "implement"), -1)).toBe("Build would have no Stages left; merge it instead");
+    expect(moveRefusal(d, id(d, "implement"), 1)).toBe("Build would have no Stages left; merge it instead");
+    expect(move(d, "implement", -1)).toBe(d);
+    expect(move(d, "implement", 1)).toBe(d);
+    expect(moveRefusal(d, id(d, "ci"), -1)).toBeNull();
+    expect(moveRefusal(d, id(d, "grill"), 1)).toBeNull();
+    // A Phase left with only removed Stages counts as empty.
+    const gone = removeDraftStage(d, id(d, "notify"));
+    expect(moveRefusal(gone, id(gone, "ci"), -1)).toBe("Ship would have no Stages left; merge it instead");
+  });
+
+  it("reorders inside a Phase as before", () => {
+    const d = move(draftOf(PHASED), "grill", 1);
+    expect(order(d)).toBe("spec grill implement ci notify");
+    expect(boxes(d)).toEqual([["Planning", "spec grill"], ["Build", "implement"], ["Ship", "ci notify"]]);
+    expect(move(d, "notify", 1)).toBe(d);
+  });
+
+  it("adds a Stage at a boundary into the Phase it was added in", () => {
+    const d = draftOf(PHASED);
+    expect(boxes(addDraftStage(d, id(d, "implement"), "runner"))).toEqual([["Planning", "grill spec"], ["Build", "implement new"], ["Ship", "ci notify"]]);
+    expect(boxes(addDraftStage(d, id(d, "spec"), "action"))).toEqual([["Planning", "grill spec new"], ["Build", "implement"], ["Ship", "ci notify"]]);
+  });
+
+  it("writes a Phase from its next Stage when its first is removed, and from the right one when a new first goes", () => {
+    const d = draftOf(PHASED);
+    const removed = removeDraftStage(d, id(d, "ci"));
+    expect(savedPhases(removed)).toEqual([PHASES[0], PHASES[1], { name: "Ship", from: "notify" }]);
+    const added = addDraftStage(d, id(d, "spec"), "runner");
+    const fresh = moveDraftStage(added, added.cards[2]!.id, 1);
+    expect(boxes(fresh)).toEqual([["Planning", "grill spec"], ["Build", "new implement"], ["Ship", "ci notify"]]);
+    const dropped = removeDraftStage(fresh, fresh.cards[2]!.id);
+    expect(boxes(dropped)).toEqual([["Planning", "grill spec"], ["Build", "implement"], ["Ship", "ci notify"]]);
+    expect(savedPhases(dropped)).toEqual(PHASES);
+  });
+
+  it("merges a Phase whose only Stage is removed into the one before, or the first into the next", () => {
+    const d = draftOf(PHASED);
+    const middle = removeDraftStage(d, id(d, "implement"));
+    expect(boxes(middle)).toEqual([["Planning", "grill spec -implement"], ["Ship", "ci notify"]]);
+    expect(savedPhases(middle)).toEqual([PHASES[0], PHASES[2]]);
+    // Undo brings the Stage back in the Phase it joined.
+    expect(boxes(removeDraftStage(middle, id(d, "implement")))).toEqual([["Planning", "grill spec implement"], ["Ship", "ci notify"]]);
+    const first = removeDraftStage(removeDraftStage(d, id(d, "grill")), id(d, "spec"));
+    expect(boxes(first)).toEqual([["Build", "-grill -spec implement"], ["Ship", "ci notify"]]);
+    expect(savedPhases(first)).toEqual([PHASES[1], PHASES[2]]);
+    const fresh = addDraftStage(splitPhase(d, 4), id(d, "notify"), "runner");
+    const alone = move(fresh, "notify", -1);
+    expect(boxes(alone)).toEqual([["Planning", "grill spec"], ["Build", "implement"], ["Ship", "ci notify"], ["Phase 4", "new"]]);
+    expect(boxes(removeDraftStage(alone, alone.cards[5]!.id))).toEqual([["Planning", "grill spec"], ["Build", "implement"], ["Ship", "ci notify"]]);
   });
 });

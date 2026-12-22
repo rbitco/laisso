@@ -9,7 +9,7 @@ import { BreakConfirm, confirmQuery, wouldBreak, type Breaking } from "./BreakCo
 import { openProfileDrawer } from "../profiles/drawer.tsx";
 import { ProfileButton } from "../profiles/ProfileButton.tsx";
 import { firstLine, PhaseBox, RailStage, StagesHead, type StageKind } from "./Rail.tsx";
-import { actionKeys, addDraftStage, artifactKeys, canSplit, changedFields, checkAction, checkPhases, FieldError, groupPhases, mergePhase, moveDraftStage, paramsOf, phaseErrors, phaseSpans, pipelinePatch, removeDraftStage, renamePhase, splitPhase, ungroupPhases, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
+import { actionKeys, addDraftStage, artifactKeys, canSplit, changedFields, checkAction, checkPhases, FieldError, groupPhases, mergePhase, moveDraftStage, moveRefusal, paramsOf, phaseErrors, phaseSpans, pipelinePatch, removeDraftStage, renamePhase, splitPhase, ungroupPhases, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
 
 /** A Pipeline file that loads, as the Stage editor takes it. */
 export type LoadedPipeline = PipelineFile & { pipeline: PipelineView };
@@ -204,6 +204,14 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
     const changed = changedFields(card, params);
     // ✕ skips a Stage in its include, removes a use entry, or removes an own Stage (LASSO-222).
     const goes = reused?.origin.how === "include" ? "skipped" : "removed";
+    // At a box's edge ↑/↓ move the boundary round the Stage instead (LASSO-289), so it joins the Phase over it.
+    const intoAbove = spans.findIndex((sp, k) => k > 0 && sp.first === i);
+    const intoBelow = spans.findIndex((sp, k) => k > 0 && sp.first === i + 1);
+    const upRefused = moveRefusal(draft, card.id, -1);
+    const downRefused = moveRefusal(draft, card.id, 1);
+    const phaseName = (k: number) => spans[k]!.name.trim() || "the unnamed Phase";
+    const upTitle = upRefused ?? (intoAbove > 0 ? `move this Stage into ${phaseName(intoAbove - 1)}, keeping its place` : "run this Stage earlier");
+    const downTitle = downRefused ?? (intoBelow > 0 ? `move this Stage into ${phaseName(intoBelow)}, keeping its place` : "run this Stage later");
     const removeTitle = card.removed ? (reused?.skipped ? "copy this Stage again" : "keep this Stage") : kept === 1 ? "a Pipeline keeps at least one Stage" : card.fresh ? "drop this new Stage" : reused?.origin.how === "include" ? `skip this Stage of ${reused.origin.pipeline} on Save` : reused ? "remove this use on Save" : "remove this Stage on Save";
     const tools = (
       <>
@@ -224,10 +232,10 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
         )}
         <span className="removed-note">{reused?.skipped ? "skipped from " + reused.origin.pipeline : goes + " on Save"}</span>
         <span className="tools">
-          <button type="button" className="sm" data-role="move-up" title="run this Stage earlier" aria-label={`move ${label} up`} style={i === 0 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, -1))}>
+          <button type="button" className="sm" data-role="move-up" title={upTitle} disabled={!!upRefused} aria-label={`move ${label} up`} style={i === 0 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, -1))}>
             ↑
           </button>
-          <button type="button" className="sm" data-role="move-down" title="run this Stage later" aria-label={`move ${label} down`} style={i === draft.cards.length - 1 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, 1))}>
+          <button type="button" className="sm" data-role="move-down" title={downTitle} disabled={!!downRefused} aria-label={`move ${label} down`} style={i === draft.cards.length - 1 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, 1))}>
             ↓
           </button>
           <button
