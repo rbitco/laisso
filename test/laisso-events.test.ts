@@ -5,6 +5,7 @@ import { startLaissoWithRepos, runCli, makeHome, freePort, serverEnv, waitFor, c
 import type { IntakeResult, TicketDetail } from "../src/api/views.ts";
 import type { LaissoEvent } from "../src/events/event.ts";
 import { stageOf } from "../src/events/filter.ts";
+import { setScene, PR_URL, type Scene } from "./scenes.ts";
 
 // `laisso events` (LASSO-269): each Event as one JSON line, live, until Laisso stops.
 const BIN = path.resolve(import.meta.dirname, "..", "bin", "laisso.js");
@@ -185,5 +186,25 @@ describe("laisso events", () => {
     const result = await runCli(["events"], { home, pathDir, port: await freePort() });
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("laisso is not running");
+  });
+  it("tells a linked PR's changes, narrowed with --kind pr.* and --pr (LASSO-279)", async () => {
+    const laisso = await laissoWith();
+    const ticket = await admit(laisso);
+    const green: Scene = { tag: "green", headRef: ticket.branch, checks: [{ id: 1, name: "test", status: "completed", conclusion: "success", at: "2026-12-22T10:00:00Z" }] };
+    await setScene(laisso, ticket.branch, green);
+    const listener = await listen(laisso, ["--kind", "pr.*", "--pr", "owner/app#7"]);
+    await laisso.api(`/api/tickets/${ticket.id}/prs`, { method: "POST", body: JSON.stringify({ pr: "owner/app#7", role: "referenced" }) });
+    const linked = await listener.seen("the link", (e) => e.kind === "pr.linked");
+    expect(linked).toMatchObject({ ticket: { id: ticket.id, stage: "implement" }, pr: { url: PR_URL, number: 7, repo: "owner/app", role: "referenced" }, linked: { source: "human" } });
+
+    // The first read is the baseline: nothing is told of a PR's state as Laisso first finds it.
+    await laisso.api("/api/check-now", { method: "POST" });
+    await setScene(laisso, ticket.branch, { ...green, tag: "red", head: "bbbbbbb2", checks: [{ id: 2, name: "test", status: "completed", conclusion: "failure", at: "2026-12-22T10:05:00Z" }], comments: [{ id: 201, author: "bob", body: "Flaky?", at: "2026-12-22T10:06:00Z" }] });
+    await laisso.api("/api/check-now", { method: "POST" });
+    const failing = await listener.seen("the checks failing", (e) => e.kind === "pr.checks");
+    expect(failing).toMatchObject({ pr: { head: "bbbbbbb2", branch: ticket.branch, role: "referenced" }, checks: { from: "green", to: "failing", failing: [{ name: "test" }] } });
+    await listener.seen("the new comment", (e) => e.kind === "pr.comment");
+    expect(listener.events().map((e) => e.kind)).toEqual(["pr.linked", "pr.pushed", "pr.checks", "pr.comment"]);
+    expect(listener.events().find((e) => e.kind === "pr.comment")).toMatchObject({ comments: [{ in: "comment", id: "201", author: "bob", body: "Flaky?", own: false }] });
   });
 });

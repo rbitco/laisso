@@ -13,8 +13,9 @@ done
 ```
 
 > **Experimental.** The Event format may change between minor releases.
-> Every Event carries a `version`. Within one version, fields are only ever
-> added, and any change that could break a listener raises it.
+> Every Event carries a `version`. Within one version, fields and kinds are
+> only ever added, and any change that could break a listener raises it. A
+> listener should skip kinds it doesn't know.
 
 ## Watching, not steering
 
@@ -40,13 +41,14 @@ not running` and exits 1, like every other command.
 Event, as each one happens. Once it is connected it writes `listening for
 Events at <url> (format <n>)` on stderr.
 
-Three filters narrow what it prints. Each can be repeated:
+Four filters narrow what it prints. Each can be repeated:
 
 | Flag           | Keeps Events                                                         |
 | -------------- | -------------------------------------------------------------------- |
 | `--ticket <t>` | about this Ticket: its id, short id or tracker reference, any case   |
-| `--kind <k>`   | of this kind (see below); an unknown kind is refused                 |
+| `--kind <k>`   | of this kind (see below), or of a family: `pr.*` is every PR Event; an unknown kind is refused |
 | `--stage <s>`  | at this Stage, by name, any case                                     |
+| `--pr <pr>`    | about this PR: its URL, `owner/repo#N`, `#N` or `N`; only PR Events match |
 
 Giving the same flag several times keeps Events that match any of its
 values. Giving different flags keeps only Events that match all of them. So
@@ -57,8 +59,8 @@ either Ticket. With no flags, every Event is printed.
 
 The same stream is served as Server-Sent Events at
 `http://localhost:<port>/api/event-stream`, on the port the dashboard uses.
-It takes the filters as repeatable query parameters: `?ticket=`, `?kind=`
-and `?stage=`. Each SSE message's `event` is the Event's kind, its `id` is
+It takes the filters as repeatable query parameters: `?ticket=`, `?kind=`,
+`?stage=` and `?pr=`. Each SSE message's `event` is the Event's kind, its `id` is
 the Event's id, and its `data` is the Event as JSON, exactly the line
 `laisso events` prints. A `hello` message carrying `{"version": n}` comes
 first, once the listener is connected. An unknown kind gets a 400 response
@@ -106,6 +108,12 @@ Ticket on the dashboard.
 | `attention.began`   | the Ticket began needing a human                                    | `attention` |
 | `attention.stopped` | it stopped needing one                                              | `attention`: the Attention that ended |
 | `session.ended`     | a Session's end was recorded, Actions' included                     | `session` |
+| `pr.linked`         | a PR was linked to the Ticket, or its link revived or switched role | `pr`, `linked` |
+| `pr.pushed`         | a linked PR's head commit changed                                   | `pr`, `pushed` |
+| `pr.checks`         | its checks, taken together, moved: `none`, `running`, `green`, `failing` | `pr`, `checks` |
+| `pr.review`         | a review was submitted, or the review decision changed              | `pr`, `review` |
+| `pr.comment`        | new comments, or new replies in review threads                      | `pr`, `comments` |
+| `pr.state`          | it merged, closed or reopened                                       | `pr`, `state` |
 | `done`              | the Ticket finished its Pipeline, or a human marked it done         | nothing |
 | `abandoned`         | a human Abandoned it                                                | nothing |
 
@@ -150,3 +158,50 @@ stream closes first.
 For `--stage`, a `session.ended` Event is at the Stage the Session worked,
 and an Attention Event is at the Attention's Stage. Every other Event is at
 the Ticket's Stage.
+
+## PR Events
+
+PR Events are about a PR linked to the Ticket, Owned or Referenced, while
+the Ticket is active. Each tick Laisso reads every such PR from GitHub in
+one batched query (the PR snapshot) and tells what changed since the last
+read. So a PR Event comes up to one tick (60 s by default) after the change,
+and a PR linked to two Tickets is told once to each. The first read of a PR,
+after it's linked or after Laisso starts, is only a starting point, so a
+restart tells nothing about what already stood. Laisso stops reading a PR
+once it has merged.
+
+Every PR Event carries `pr`:
+
+- `url`, `number` and `repo` (`owner/name`).
+- `title`, `state` (`OPEN`, `CLOSED` or `MERGED`), `branch` (its head
+  branch) and `head` (its newest commit), as last read; null when Laisso
+  hasn't read them yet, as on a `pr.linked` Event.
+- `role`: `owned` (the Ticket's own work) or `referenced` (context only).
+
+Each kind adds one object:
+
+- **`pr.linked`**: `linked.source` is `branch` (found on the Ticket's
+  branch), `human` or `agent`.
+- **`pr.pushed`**: `pushed.from` and `pushed.to`, the head commits.
+- **`pr.checks`**: `checks.from` and `checks.to`, each `none`, `running`,
+  `green` or `failing`, and `checks.failing`, each failed check's `name`
+  and `url`. Check runs and commit statuses both count. A push usually
+  moves the checks to `none` or `running` first.
+- **`pr.review`**: `review.decision.from` and `.to` (`APPROVED`,
+  `CHANGES_REQUESTED`, `REVIEW_REQUIRED` or null), and `review.reviews`, the
+  new reviews, each with `id`, `author`, `state`, `body`, `url` and
+  `submittedAt`. A review that only wraps inline comments is left out:
+  `pr.comment` tells those.
+- **`pr.comment`**: `comments`, oldest first, each with `in` (`comment` for
+  the PR's conversation, `thread` for a reply in a review thread), `id`,
+  `author`, `body`, `url`, `createdAt`, `path` and `line` (for a thread),
+  and `own`: true when a Laisso Round posted it.
+- **`pr.state`**: `state.from` and `state.to`.
+
+To have a script react when a Ticket's PR fails its checks:
+
+```sh
+laisso events --kind pr.checks | jq --unbuffered -c 'select(.checks.to == "failing")' | while read -r line; do
+  ./triage-ci.sh "$(jq -r .ticket.worktree <<<"$line")" "$(jq -r '.checks.failing[].name' <<<"$line")"
+done
+```

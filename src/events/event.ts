@@ -4,6 +4,10 @@ import type { ArrivedBy, ChosenBy } from "../store/visits.ts";
 import type { EndedReason, SessionMode } from "../store/sessions.ts";
 import type { OutcomeStatus } from "../runner/adapter.ts";
 import type { Attention } from "./attention.ts";
+import type { PrLinkRow, PrRole, PrSource } from "../store/links.ts";
+import type { PrState } from "../review/feedback.ts";
+import type { ChecksState, NewComment, PrSummary, SummaryReview } from "../review/summary.ts";
+import { parsePrUrl } from "../review/github.ts";
 import { ulid } from "../ulid.ts";
 
 /**
@@ -13,7 +17,21 @@ import { ulid } from "../ulid.ts";
 export const EVENT_FORMAT = 1;
 
 /** Every kind of Event, in the order a Ticket usually meets them. */
-export const EVENT_KINDS = ["intaken", "arrived", "attention.began", "attention.stopped", "session.ended", "done", "abandoned"] as const;
+export const EVENT_KINDS = [
+  "intaken",
+  "arrived",
+  "attention.began",
+  "attention.stopped",
+  "session.ended",
+  "pr.linked",
+  "pr.pushed",
+  "pr.checks",
+  "pr.review",
+  "pr.comment",
+  "pr.state",
+  "done",
+  "abandoned",
+] as const;
 
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -64,13 +82,42 @@ export interface SessionDetail {
   finalMessage: string | null;
 }
 
+/** The PR a PR Event is about, as Laisso last saw it (LASSO-279). What it has not read yet is null. */
+export interface EventPr {
+  url: string;
+  number: number;
+  /** owner/name on GitHub. */
+  repo: string;
+  title: string | null;
+  state: PrState | null;
+  /** The head branch, and its newest commit. */
+  branch: string | null;
+  head: string | null;
+  /** owned: the Ticket's own work. referenced: context only. */
+  role: PrRole;
+}
+
+/** A comment new on the PR: top-level, or a reply in a review thread. */
+export type EventComment = Omit<NewComment, "updatedAt"> & { body: string };
+
 /** What one kind of Event says beyond the fields every Event carries. */
 export type EventBody =
   | { kind: "intaken" }
   | { kind: "arrived"; arrived: ArrivedDetail }
   /** A Ticket began or stopped needing a human; a stop carries the Attention that ended. */
   | { kind: "attention.began" | "attention.stopped"; attention: Attention }
-  | { kind: "session.ended"; session: SessionDetail } | { kind: "done" } | { kind: "abandoned" };
+  | { kind: "session.ended"; session: SessionDetail }
+  | { kind: "done" }
+  | { kind: "abandoned" }
+  /** A PR was linked to the Ticket: found on its branch, or linked by a human or an agent. */
+  | { kind: "pr.linked"; pr: EventPr; linked: { source: PrSource } }
+  | { kind: "pr.pushed"; pr: EventPr; pushed: { from: string; to: string } }
+  /** The checks taken together moved from one state to another; `failing` names those that failed. */
+  | { kind: "pr.checks"; pr: EventPr; checks: { from: ChecksState; to: ChecksState; failing: Array<{ name: string; url: string | null }> } }
+  /** New reviews, or a changed review decision. */
+  | { kind: "pr.review"; pr: EventPr; review: { decision: { from: string | null; to: string | null }; reviews: SummaryReview[] } }
+  | { kind: "pr.comment"; pr: EventPr; comments: EventComment[] }
+  | { kind: "pr.state"; pr: EventPr; state: { from: PrState; to: PrState } };
 
 /** One Event: who, when and what, in the format a listener reads. */
 export type LaissoEvent = { id: string; time: string; version: typeof EVENT_FORMAT; ticket: EventTicket } & EventBody;
@@ -117,6 +164,10 @@ export function eventOf(fact: Fact, ctx: EventContext, ticketOf: (id: string) =>
     case "done":
     case "abandoned":
       return buildEvent(fact.ticket, { kind: fact.kind }, ctx);
+    case "pr.linked":
+      return buildEvent(fact.ticket, { kind: "pr.linked", pr: linkPr(fact.link), linked: { source: fact.link.source } }, ctx);
+    case "pr.changed":
+      return buildEvent(fact.ticket, prBody(fact.change, summaryPr(fact.pr, fact.role)), ctx);
     case "arrived":
       return buildEvent(
         fact.ticket,
@@ -127,4 +178,29 @@ export function eventOf(fact: Fact, ctx: EventContext, ticketOf: (id: string) =>
         ctx,
       );
   }
+}
+
+/** A PR Event's body for one change the snapshot saw. */
+function prBody(change: Extract<Fact, { kind: "pr.changed" }>["change"], pr: EventPr): EventBody {
+  switch (change.kind) {
+    case "pr.state":
+      return { kind: "pr.state", pr, state: { from: change.from, to: change.to } };
+    case "pr.pushed":
+      return { kind: "pr.pushed", pr, pushed: { from: change.from, to: change.to } };
+    case "pr.checks":
+      return { kind: "pr.checks", pr, checks: { from: change.from, to: change.to, failing: change.failing } };
+    case "pr.review":
+      return { kind: "pr.review", pr, review: { decision: change.decision, reviews: change.reviews } };
+    case "pr.comment":
+      return { kind: "pr.comment", pr, comments: change.comments.map(({ updatedAt: _, ...c }) => c) };
+  }
+}
+
+function summaryPr(pr: PrSummary, role: PrRole): EventPr {
+  return { url: pr.url, number: pr.number, repo: `${pr.owner}/${pr.repo}`, title: pr.title || null, state: pr.state, branch: pr.headRef, head: pr.headSha || null, role };
+}
+
+function linkPr(link: PrLinkRow): EventPr {
+  const ref = parsePrUrl(link.url);
+  return { url: link.url, number: ref?.number ?? 0, repo: ref ? `${ref.owner}/${ref.repo}` : "", title: link.title, state: link.state, branch: link.head, head: null, role: link.role };
 }

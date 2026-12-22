@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { ticketLabel, type TicketRow } from "./tickets.ts";
 import type { PrState } from "../review/feedback.ts";
+import { nothingHappened, type Happened } from "./facts.ts";
 
 /** Owned: the Ticket's own work, which Laisso drives. Referenced: context only, never acted on (CONTEXT.md). */
 export type PrRole = "owned" | "referenced";
@@ -51,12 +52,17 @@ export class PrLinks {
   private db: DatabaseSync;
   private changed: (ticket: string) => void;
   private githubOf: GitHubOf;
+  private happened: Happened;
 
-  /** `changed` hears the Ticket whose links were written; `githubOf` lets `link` hold an Owned PR to the Ticket's repo, and is skipped when it does not know the repo. */
-  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined, githubOf: GitHubOf = () => null) {
+  /**
+   * `changed` hears the Ticket whose links were written; `githubOf` lets `link` hold an Owned PR to the Ticket's repo,
+   * and is skipped when it does not know the repo; `happened` hears each PR linked, revived or switched in role.
+   */
+  constructor(db: DatabaseSync, changed: (ticket: string) => void = () => undefined, githubOf: GitHubOf = () => null, happened: Happened = nothingHappened) {
     this.db = db;
     this.changed = changed;
     this.githubOf = githubOf;
+    this.happened = happened;
   }
 
   /**
@@ -84,7 +90,9 @@ export class PrLinks {
       this.db.prepare(`UPDATE ticket_prs SET role = ? WHERE ticket = ? AND url = ?`).run(role, ticket.id, url);
     }
     this.changed(ticket.id);
-    return { link: this.row(ticket.id, url)! };
+    const link = this.row(ticket.id, url)!;
+    if (!had || had.unlinked_at || had.role !== role) this.happened({ kind: "pr.linked", ticket, link });
+    return { link };
   }
 
   /** Unlink a PR; the row stays as a tombstone. False when the PR was not linked. */
@@ -138,7 +146,9 @@ export class PrLinks {
     if (owner && owner.id !== ticket.id) return null;
     this.db.prepare(`INSERT INTO ticket_prs (ticket, url, role, source, added_at) VALUES (?, ?, 'owned', 'branch', ?)`).run(ticket.id, url, now);
     this.changed(ticket.id);
-    return this.row(ticket.id, url);
+    const link = this.row(ticket.id, url)!;
+    this.happened({ kind: "pr.linked", ticket, link });
+    return link;
   }
 
   /** Keep what a read of the PR saw, or its Review state; only a change is written. Not activity on the Ticket, so its updated_at is left alone. */

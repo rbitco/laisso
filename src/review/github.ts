@@ -2,6 +2,7 @@ import { runTool, failureReason, type ToolResult } from "../tracker/exec.ts";
 import type { Logger } from "../server/log.ts";
 import type { PrFacts, PrComment, ReviewThread, PrReview, CheckRun, PrState } from "./feedback.ts";
 import type { GitHubRepo } from "../prs/query.ts";
+import { BATCH_SIZE, parseSummaries, summaryQuery, type BranchAsk, type SummaryAnswer } from "./summary.ts";
 
 export class PullRequestError extends Error {}
 
@@ -188,6 +189,37 @@ export class PullRequests {
       all.push(...items);
       if (items.length < 100) return all;
     }
+  }
+
+  /**
+   * One batched read of many PRs and branches (LASSO-278), BATCH_SIZE asks to a query. A batch GitHub answered in
+   * part gives what it could; one gh could not answer at all is left out, and only when every batch failed does it throw.
+   */
+  async summaries(prs: PrRef[], branches: BranchAsk[]): Promise<SummaryAnswer> {
+    const all: SummaryAnswer = { prs: new Map(), branches: new Map(), cost: null, remaining: null };
+    let failure: string | null = null;
+    let answered = false;
+    const asks: Array<{ pr: PrRef } | { branch: BranchAsk }> = [...prs.map((pr) => ({ pr })), ...branches.map((branch) => ({ branch }))];
+    for (let i = 0; i < asks.length; i += BATCH_SIZE) {
+      const batch = asks.slice(i, i + BATCH_SIZE);
+      const batchPrs = batch.flatMap((a) => ("pr" in a ? [a.pr] : []));
+      const batchBranches = batch.flatMap((a) => ("branch" in a ? [a.branch] : []));
+      const r = await runTool("gh", ["api", "graphql", "-f", `query=${summaryQuery(batchPrs, batchBranches)}`]);
+      // gh exits 1 when any part of the query failed, but still prints what GitHub answered.
+      const answer = parseSummaries(r.stdout, batchPrs, batchBranches);
+      if (!answer) {
+        failure = r.code !== 0 ? failureReason("gh", r) : "gh returned no data";
+        continue;
+      }
+      answered = true;
+      for (const [url, summary] of answer.prs) all.prs.set(url, summary);
+      for (const [key, ref] of answer.branches) all.branches.set(key, ref);
+      if (answer.cost !== null) all.cost = (all.cost ?? 0) + answer.cost;
+      if (answer.remaining !== null) all.remaining = answer.remaining;
+    }
+    if (!answered && failure) throw new PullRequestError(`PR snapshot: ${failure}`);
+    if (failure) this.log.warn("snapshot.batch_failed", { error: failure });
+    return all;
   }
 
   /** The plain-text log of a failed Actions job (the check run id is the job id), or null when there is none to read. */

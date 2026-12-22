@@ -186,7 +186,7 @@ export function createApp(deps: AppDeps): Hono {
   // what happens while it is connected, after a "hello" {version} that says it is. Experimental (LASSO-269).
   // ?ticket=, ?kind= and ?stage= narrow it, each repeatable: any value of one, and every one given, must match.
   app.get("/api/event-stream", (c) => {
-    const asked = parseFilter({ tickets: c.req.queries("ticket"), kinds: c.req.queries("kind"), stages: c.req.queries("stage") });
+    const asked = parseFilter({ tickets: c.req.queries("ticket"), kinds: c.req.queries("kind"), stages: c.req.queries("stage"), prs: c.req.queries("pr") });
     if ("problem" in asked) return c.json({ error: asked.problem }, 400);
     const { filter } = asked;
     return streamSSE(c, async (stream) => {

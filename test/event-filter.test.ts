@@ -63,7 +63,7 @@ describe("an Attention Event", () => {
 
 describe("what a listener asks for", () => {
   it("drops blanks and keeps the rest", () => {
-    expect(parseFilter({ tickets: [" LASSO-12 ", ""], kinds: ["arrived"] })).toEqual({ filter: { tickets: ["LASSO-12"], kinds: ["arrived"], stages: [] } });
+    expect(parseFilter({ tickets: [" LASSO-12 ", ""], kinds: ["arrived"] })).toEqual({ filter: { tickets: ["LASSO-12"], kinds: ["arrived"], stages: [], prs: [] } });
     expect(parseFilter({})).toEqual({ filter: EVERY_EVENT });
   });
 
@@ -71,5 +71,32 @@ describe("what a listener asks for", () => {
     const parsed = parseFilter({ kinds: ["arrived", "arived"] });
     expect(parsed).toEqual({ problem: expect.stringContaining("no Event kind arived") });
     expect((parsed as { problem: string }).problem).toContain("arrived");
+  });
+});
+
+describe("a PR Event filter", () => {
+  const ticket = { id: "01JDDDDDDDDDDDDDDDDDDD4444", reference: "LASSO-9", name: null, repo: "app", pipeline: "default", stage: "review", branch: "b", worktree: "/w" } as unknown as TicketRow;
+  const pr = { url: "https://github.com/owner/app/pull/7", number: 7, repo: "owner/app", title: "PR 7", state: "OPEN" as const, branch: "b", head: "abc", role: "owned" as const };
+  const failing = buildEvent(ticket, { kind: "pr.checks", pr, checks: { from: "running", to: "failing", failing: [{ name: "test", url: null }] } }, ctx);
+  const pushed = buildEvent(ticket, { kind: "pr.pushed", pr: { ...pr, number: 8, url: "https://github.com/owner/app/pull/8" }, pushed: { from: "a", to: "b" } }, ctx);
+
+  it("takes a family of kinds with .*", () => {
+    expect(parseFilter({ kinds: ["pr.*"] })).toEqual({ filter: filter({ kinds: ["pr.*"] }) });
+    expect([A, failing, pushed].filter((e) => matches(filter({ kinds: ["pr.*"] }), e))).toEqual([failing, pushed]);
+    expect([A, failing, pushed].filter((e) => matches(filter({ kinds: ["pr.checks"] }), e))).toEqual([failing]);
+    expect(parseFilter({ kinds: ["nope.*"] })).toEqual({ problem: expect.stringContaining("no Event kind nope.*") });
+  });
+
+  it("matches a PR by URL, owner/repo#N, #N or N, and nothing that is not about a PR", () => {
+    for (const key of ["https://github.com/owner/app/pull/7", "https://github.com/Owner/App/pull/7/checks", "owner/app#7", "#7", "7"]) {
+      expect([A, failing, pushed].filter((e) => matches(filter({ prs: [key] }), e)), key).toEqual([failing]);
+    }
+    expect(matches(filter({ prs: ["other/app#7"] }), failing)).toBe(false);
+    expect(parseFilter({ prs: ["not a pr"] })).toEqual({ problem: expect.stringContaining("not a pr is not a PR") });
+  });
+
+  it("puts a PR Event at the Ticket's Stage", () => {
+    expect(matches(filter({ stages: ["review"] }), failing)).toBe(true);
+    expect(matches(filter({ stages: ["implement"] }), failing)).toBe(false);
   });
 });

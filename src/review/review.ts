@@ -12,6 +12,7 @@ import type { OwnedPr } from "../artifact/check.ts";
 import type { ArtifactCheck, Visits, VisitRow } from "../store/visits.ts";
 import { ownedOf, type PrLinkFacts, type PrLinks, type PrLinkRow } from "../store/links.ts";
 import { parsePrUrl, type PullRequests, type PrRef } from "./github.ts";
+import { branchLookedFor, type PrSnapshot } from "./snapshot.ts";
 import { addressedEvidence, checkFailed, describe, fresh, logSlice, marker, outstanding, ownMark, repeatedChecks, watermarkOf, withoutIgnored, type FeedbackItem, type IgnoredAuthor, type PrFacts, type PrFeedback, type Seen } from "./feedback.ts";
 
 /** The Feedback snapshot of a Round that is due: what the PR link's feedback_due holds until the Round starts. */
@@ -59,6 +60,8 @@ export interface ReviewDeps {
   ignored?: (ticket: TicketRow) => Promise<IgnoredAuthor>;
   /** Told when a poll that outlasted its tick ends having changed something. */
   late?: () => void;
+  /** The tick's batched read of every PR (LASSO-278): the poll asks it first, and reads the slow way what it does not know. */
+  snapshot?: PrSnapshot;
 }
 
 /** Tickets whose PRs are read at once: each read is a few gh calls, and GitHub limits how many land together. */
@@ -78,6 +81,12 @@ export class Review {
   constructor(deps: ReviewDeps) {
     this.deps = deps;
     this.work = new TicketWork({ step: "review", limit: POLL_LIMIT, log: deps.log, late: deps.late });
+  }
+
+  /** The poll's full read of a PR: the snapshot's kept one while the PR has not changed, else a fresh one. */
+  private polled(ref: PrRef): Promise<PrFacts> {
+    const read = () => this.deps.prs.facts(ref);
+    return this.deps.snapshot ? this.deps.snapshot.facts(ref.url, read) : read();
   }
 
   /** Resolves once every poll under way is through, those that outlasted their tick included. */
@@ -118,7 +127,7 @@ export class Review {
   private async pollTicket(ticket: TicketRow, stage: RunnerStage): Promise<TickChange[]> {
     const { tickets, links, progress, prs, feedback, sessions, visits } = this.deps;
     const changes: TickChange[] = [];
-    const found = await this.branchPr(ticket);
+    const found = await this.branchPr(ticket, true);
     if (found) changes.push({ ticket: ticket.id, summary: `PR #${found.number} found` });
     if (!links.links(ticket.id).some((l) => l.role === "owned")) {
       if (this.arrivalOwed(ticket, stage) && !ticket.flagged_at && !ticket.holding_since) changes.push(await this.noOpenPr(ticket, stage));
@@ -129,7 +138,7 @@ export class Review {
     const read: Array<{ link: PrLinkRow; ref: PrRef; facts: PrFacts }> = [];
     for (const link of links.links(ticket.id)) {
       const ref = link.role === "owned" && link.state !== "MERGED" ? parsePrUrl(link.url) : null;
-      if (ref) read.push({ link, ref, facts: await this.withoutIgnored(ticket, own, await prs.facts(ref)) });
+      if (ref) read.push({ link, ref, facts: await this.withoutIgnored(ticket, own, await this.polled(ref)) });
     }
     // The fetch took a while: a human may have started a Round meanwhile, which moved a watermark, or an upgrade may
     // have put the Stage past an unmet Prerequisite's gate (LASSO-276). Then this poll is stale; the next one reads again.
@@ -269,11 +278,13 @@ export class Review {
    * as Owned when it is new (and was never unlinked). Skipped while an open
    * Owned PR is on the branch. Returns the PR when this call linked it.
    */
-  private async branchPr(ticket: TicketRow): Promise<PrRef | null> {
-    const { links, prs } = this.deps;
+  private async branchPr(ticket: TicketRow, fromSnapshot = false): Promise<PrRef | null> {
+    const { links, prs, snapshot } = this.deps;
     const linked = links.links(ticket.id);
-    if (linked.some((l) => l.role === "owned" && (l.source === "branch" || l.head === ticket.branch) && l.state !== "MERGED" && l.state !== "CLOSED")) return null;
-    const ref = await prs.discover({ branch: ticket.branch, worktree: ticket.worktree, pr: null });
+    if (!branchLookedFor(ticket, linked)) return null;
+    // The poll takes the tick's batched lookup when it has one; after a Round the branch is read afresh.
+    const known = fromSnapshot ? snapshot?.branch(ticket) : undefined;
+    const ref = known !== undefined ? known : await prs.discover({ branch: ticket.branch, worktree: ticket.worktree, pr: null });
     if (!ref || linked.some((l) => l.url === ref.url)) return null;
     return links.autoLink(ticket, ref.url)?.role === "owned" ? ref : null;
   }
