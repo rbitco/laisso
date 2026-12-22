@@ -39,6 +39,7 @@ import { PipelineVersions } from "../store/versions.ts";
 import { Tick } from "./tick.ts";
 import { Changes } from "./changes.ts";
 import { EventStream } from "../events/stream.ts";
+import { PrSnapshot } from "../review/snapshot.ts";
 import { eventOf } from "../events/event.ts";
 import type { Fact } from "../store/facts.ts";
 import { createApp } from "../api/app.ts";
@@ -147,7 +148,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     else origins.delete(repo);
     return found;
   };
-  const links = new PrLinks(store.db, ticketChanged, (repo) => origins.get(repo) ?? null);
+  const links = new PrLinks(store.db, ticketChanged, (repo) => origins.get(repo) ?? null, happened);
   const notifier = createNotifier({ config: config.notifications, log, baseUrl: `http://localhost:${config.port}` });
   // Per-Ticket work that outlasted its tick and changed something kicks a tick, so what it made due starts now (LASSO-203).
   const late = () => tick.kick("late-work");
@@ -165,6 +166,16 @@ export async function serve(opts: ServeOptions): Promise<number> {
     },
   });
   const prs = new PullRequests(log);
+  // Once a tick, every linked PR and every branch still without one, read in one batched query (LASSO-278); its changes
+  // are told as PR Events (LASSO-279).
+  const snapshot = new PrSnapshot({
+    tickets: () => tickets.list(),
+    links: (ticket) => links.links(ticket),
+    githubOf: (repo) => origins.get(repo) ?? null,
+    summaries: (refs, branches) => prs.summaries(refs, branches),
+    log,
+    happened,
+  });
   const teardown = new Teardown({ config, home, tickets, links, log, prs, late });
   const checks = new ActionChecks({ config, home, links, visits, log });
   const budgets = new Budgets({ config, sessions, links, visits });
@@ -176,7 +187,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     const rules = reviewFor(config, ticket.repo);
     return ignoring(rules.ignore_self ? [...rules.ignore_authors, await prs.viewer()] : rules.ignore_authors);
   };
-  const review: Review = new Review({ tickets, sessions, visits, feedback, links, progress, prs, checks, log, ignored, late });
+  const review: Review = new Review({ tickets, sessions, visits, feedback, links, progress, prs, checks, log, ignored, late, snapshot });
   // A Ticket whose Target Branch is being changed is busy: nothing starts a Stage on it until the change is through.
   const retarget = new Retarget({ tickets, sessions, visits, log, checkRunning: (ticket) => checks.running(ticket) });
   const busy = (ticket: string) => retarget.busy(ticket);
@@ -218,8 +229,8 @@ export async function serve(opts: ServeOptions): Promise<number> {
   });
   // One tick: the PR Lists, which only start their fetches (a Tick never waits on a PR search), then the Gate, which
   // opens Gated Tickets whose Prerequisites are now met so their Stage can start below, then owed mirror
-  // pushes, then action Stages, then the PR poll (a Round it makes due starts below), then wait Stages' checks, then
-  // headless starts, then the retention sweep. The mirror, PR poll, wait checks and sweep each handle every Ticket on its
+  // pushes, then action Stages, then the PR snapshot and the PR poll that reads through it (a Round it makes due
+  // starts below), then wait Stages' checks, then headless starts, then the retention sweep. The mirror, PR poll, wait checks and sweep each handle every Ticket on its
   // own: one whose gh, git or Action outlasts the tick's patience finishes in the background and is skipped until it
   // ends, so it never holds up the other Tickets or the next tick (LASSO-203).
   const tick = new Tick(
@@ -228,7 +239,13 @@ export async function serve(opts: ServeOptions): Promise<number> {
     async () => {
       // A PR List problem must never cost the Tick the rest of its work.
       await prLists.onTick().catch((error: unknown) => log.error("prlists.tick", { error: error instanceof Error ? error.message : String(error) }));
-      return [...(await gate.open()), ...(await mirror.retryPending()), ...(await actions.runDue()), ...(await review.poll()), ...(await watch.poll()), ...(await runs.startRunnable()), ...(await teardown.sweep())];
+      // The PR poll reads through the snapshot, so the read starts first and runs beside the steps before the poll.
+      // A Ticket those steps open or move is missing from this round's read, so the poll reads its PRs the slow way;
+      // a failed read leaves every PR to the slow way.
+      const read = snapshot.refresh().catch((error: unknown) => log.error("snapshot.tick", { error: error instanceof Error ? error.message : String(error) }));
+      const before = [...(await gate.open()), ...(await mirror.retryPending()), ...(await actions.runDue())];
+      await read;
+      return [...before, ...(await review.poll()), ...(await watch.poll()), ...(await runs.startRunnable()), ...(await teardown.sweep())];
     },
     () => changes.emit({ kind: "tick" }),
   );
@@ -299,7 +316,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     const finished = new Promise<void>((done) => server.close(() => done()));
     // The ended streams leave keep-alive sockets behind once their last bytes are out; drop them then.
     setTimeout(() => (server as { closeIdleConnections?: () => void }).closeIdleConnections?.(), 50).unref();
-    void startup.then(() => tick.settle()).then(() => Promise.all([gate.settle(), review.settle(), watch.settle(), teardown.settle()])).then(() => Promise.all([runs.shutdown(), actions.shutdown(), checks.shutdown()])).then(() => mirror.settle()).then(() => finished).then(() => {
+    void startup.then(() => tick.settle()).then(() => Promise.all([gate.settle(), snapshot.settle(), review.settle(), watch.settle(), teardown.settle()])).then(() => Promise.all([runs.shutdown(), actions.shutdown(), checks.shutdown()])).then(() => mirror.settle()).then(() => finished).then(() => {
       store.close();
       releaseLock();
       resolveExit(0);

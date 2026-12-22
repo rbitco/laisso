@@ -213,7 +213,9 @@ _Avoid_: last output, status line, stdout
 **Event**:
 Something that happened to a Ticket, which Laisso announces to whoever is
 listening: the Ticket arrived at a Stage, began or stopped needing
-Attention, ended a Session, or was intaken, done, or Abandoned. An Event
+Attention, ended a Session, or was intaken, done, or Abandoned, or a PR
+linked to it was linked, pushed, reviewed, commented on, or had its checks
+or state change (a PR Event, from the PR snapshot). An Event
 is told once to those listening at that moment and never kept. Listening
 changes nothing about a Ticket; a step that should hold or steer a Ticket
 belongs in its Pipeline as an Action.

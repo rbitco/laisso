@@ -75,6 +75,39 @@ describe("the Review loop", () => {
     expect((await detailOf(laisso, ticket.id)).display.state).toBe("quiet");
   });
 
+  it("reads a quiet PR with one batched call a tick, and reads it in full again once it changes (LASSO-278)", async () => {
+    const { laisso, ticket } = await laissoWithTicket();
+    await setScene(laisso, ticket.branch, green);
+    await checkNow(laisso); // finds and links the PR
+    await checkNow(laisso); // the snapshot reads it; the poll keeps its full read against the fingerprint
+
+    await laisso.tracker.clearCalls();
+    expect((await checkNow(laisso)).changes).toEqual([]);
+    const quiet = await laisso.tracker.calls();
+    expect(quiet).toHaveLength(1);
+    expect(quiet[0]!.args.slice(0, 2)).toEqual(["api", "graphql"]);
+    expect(quiet[0]!.args.join(" ")).toContain("LaissoSnapshot");
+
+    // A failing check changes the fingerprint: the poll reads the PR in full and sees it.
+    await setScene(laisso, ticket.branch, { tag: "red", checks: [{ id: 2, name: "test", status: "completed", conclusion: "failure", at: T1 }] });
+    await laisso.tracker.clearCalls();
+    const red = await checkNow(laisso);
+    expect(red.changes).toContainEqual({ ticket: ticket.id, summary: "PR #7: checks failing" });
+    expect((await laisso.tracker.calls()).some((c) => c.args.some((a) => a.includes("check-runs")))).toBe(true);
+  });
+
+  it("reads each PR the slow way when the batched read fails", async () => {
+    const { laisso, ticket } = await laissoWithTicket();
+    await setScene(laisso, ticket.branch, green, [{ tool: "gh", match: ["LaissoSnapshot"], stderr: "HTTP 502", code: 1 }]);
+    await checkNow(laisso);
+    await checkNow(laisso);
+    await laisso.tracker.clearCalls();
+    expect((await checkNow(laisso)).changes).toEqual([]);
+    const calls = await laisso.tracker.calls();
+    expect(calls.some((c) => c.args.some((a) => a.includes("check-runs")))).toBe(true);
+    expect((await detailOf(laisso, ticket.id)).display.why).toBe("PR #7: checks green, nothing outstanding");
+  });
+
   it("opens a Round on new Feedback with the snapshot and marker in the prompt, records what it addressed, and goes quiet", async () => {
     const { laisso, ticket } = await laissoWithTicket();
     const asked: Scene = {

@@ -6,6 +6,8 @@ export interface EventsOptions {
   tickets: string[];
   kinds: string[];
   stages: string[];
+  /** Only these PRs' Events: URL, owner/repo#N, #N or N. */
+  prs?: string[];
 }
 
 /**
@@ -17,7 +19,7 @@ export async function events(opts: EventsOptions): Promise<number> {
   const client = createClient(opts.portFlag);
   let res: Response;
   try {
-    const query = new URLSearchParams([...opts.tickets.map((t) => ["ticket", t]), ...opts.kinds.map((k) => ["kind", k]), ...opts.stages.map((s) => ["stage", s])]).toString();
+    const query = new URLSearchParams([...opts.tickets.map((t) => ["ticket", t]), ...opts.kinds.map((k) => ["kind", k]), ...opts.stages.map((s) => ["stage", s]), ...(opts.prs ?? []).map((p) => ["pr", p])]).toString();
     res = await fetch(`${client.url}/api/event-stream${query ? `?${query}` : ""}`, { headers: { accept: "text/event-stream" } });
     if (!res.headers.has("x-laisso-version")) throw new NotRunning();
   } catch {

@@ -39,9 +39,9 @@ const USAGE = `usage:
   laisso pr list [ticket]         list a Ticket's PRs; the Ticket defaults to $LAISSO_TICKET
   laisso route <name> [--note "..."]  in an Action: leave the Stage by that Route if it exits 0
   laisso route --clear            in an Action: drop the Route picked, so the Ticket walks forward
-  laisso events [--ticket <t>] [--kind <k>] [--stage <s>]
-                            print each Event (a Ticket arrived at a Stage, ...) as one JSON line, live,
-                            until laisso stops; experimental
+  laisso events [--ticket <t>] [--kind <k>] [--stage <s>] [--pr <pr>]
+                            print each Event (a Ticket arrived at a Stage, a PR's checks failed, ...)
+                            as one JSON line, live, until laisso stops; experimental
   laisso doctor              list the tools Laisso needs, whether each is found and logged in
   laisso skill install       copy the Laisso skills to where Claude Code and Codex look for skills
 options:
@@ -53,6 +53,7 @@ options:
   --repo <name>    add: the repo to intake into
   --pipeline <n>   add: the Pipeline to run
   --pr <pr>        add: link a PR as Referenced (repeatable); without --repo, its repo is the Ticket's
+                   events: only this PR's Events (repeatable): URL, owner/repo#N, #N or N
   --target <b>     add: the Target Branch; the repo's default branch otherwise
   --after <t>      add: a Prerequisite (repeatable): <ticket>@merged (the default), <ticket>@done,
                    or <ticket>@stage:<name> (at that Stage or past it); it gates the first
@@ -61,7 +62,7 @@ options:
   --note <text>    route: why, for the Stage the Route goes to; else the run's last line of output
   --clear          route: drop the Route picked
   --ticket <t>     events: only this Ticket's (repeatable): id, short id or reference
-  --kind <k>       events: only this kind (repeatable), such as arrived
+  --kind <k>       events: only this kind (repeatable), such as arrived, or a family, such as pr.*
   --stage <s>      events: only at this Stage (repeatable)
   --dry-run        skill install: print what would be written, write nothing
   --profile <n>    setup: the Agent Profile to run it under; default_profile otherwise`;
@@ -135,7 +136,7 @@ export async function main(argv: string[]): Promise<number> {
     case "route":
       return route({ portFlag, name: rest[0], note: typeof values.note === "string" ? values.note : undefined, clear: Boolean(values.clear), json: Boolean(values.json) });
     case "events":
-      return events({ portFlag, tickets: strings(values.ticket), kinds: strings(values.kind), stages: strings(values.stage) });
+      return events({ portFlag, tickets: strings(values.ticket), kinds: strings(values.kind), stages: strings(values.stage), prs: strings(values.pr) });
     case "doctor":
       return doctor({ json: Boolean(values.json) });
     case "setup":
