@@ -1,5 +1,6 @@
 import type { ActionListing, PipelineView, ReuseRow, StageFields } from "../../../api/views.ts";
 import type { PipelinePatch } from "../../../pipeline/files.ts";
+import type { Phase } from "../../../pipeline/phases.ts";
 
 type RunnerFields = Extract<StageFields, { kind: "runner" }>;
 type ActionFields = Extract<StageFields, { kind: "action" }>;
@@ -59,12 +60,24 @@ export interface Card {
   reused?: Reused;
 }
 
-/** The Pipeline editor as typed: its settings, and its Stages in the order they will be saved. */
+/**
+ * A Phase in the editor: a boundary in the card list (LASSO-280). It runs from the card at `at` up to the next
+ * Phase's; Save writes `from:` as the name of the first kept Stage there.
+ */
+export interface DraftPhase {
+  name: string;
+  /** The index in `cards` of its first card; the first Phase's is always 0. */
+  at: number;
+}
+
+/** The Pipeline editor as typed: its settings, its Stages in the order they will be saved, and its Phases. */
 export interface PipelineDraft {
   /** The profile dropdown; blank leaves the Stages to default_profile. */
   profile: string;
   spend: string;
   cards: Card[];
+  /** In card order; empty when the Pipeline has no Phases. */
+  phases: DraftPhase[];
 }
 
 /** Each configured Action's params, by name. */
@@ -175,7 +188,72 @@ export function draftOf(pipeline: PipelineView, reuse: ReuseRow[] | null = null)
   const cards = reuse
     ? reuse.map((r): Card => ({ ...cardOf(r.stage), removed: r.skipped, ...(r.origin && r.source ? { reused: { origin: r.origin, source: r.source, skipped: r.skipped } } : {}) }))
     : pipeline.stages.map((s) => cardOf(s));
-  return { profile: pipeline.profile ?? "", spend: pipeline.budget.spend === undefined ? "" : String(pipeline.budget.spend), cards };
+  return { profile: pipeline.profile ?? "", spend: pipeline.budget.spend === undefined ? "" : String(pipeline.budget.spend), cards, phases: phasesAt(pipeline.phases ?? [], cards) };
+}
+
+/** Each Phase's boundary: the card its from: Stage is. One whose Stage is missing is left out. */
+function phasesAt(phases: Phase[], cards: Card[]): DraftPhase[] {
+  const at = phases.flatMap((p) => {
+    const i = cards.findIndex((c) => !c.removed && c.stage.name === p.from);
+    return i < 0 ? [] : [{ name: p.name, at: i }];
+  });
+  return tidyPhases(at, cards.length);
+}
+
+/** Phases in order, each with at least one card, the first starting at the first card. */
+function tidyPhases(phases: DraftPhase[], length: number): DraftPhase[] {
+  const sorted = [...phases].sort((a, b) => a.at - b.at);
+  const kept = sorted.filter((p, i) => p.at < length && (sorted[i + 1]?.at ?? length) > p.at);
+  return kept.map((p, i) => (i === 0 && p.at !== 0 ? { ...p, at: 0 } : p));
+}
+
+/** One box of the editor: a Phase's name and the cards it holds, by index in `cards`. */
+export interface PhaseSpan {
+  name: string;
+  first: number;
+  last: number;
+}
+
+/** The draft's Phases as runs of cards; empty when it has none. */
+export function phaseSpans(draft: PipelineDraft): PhaseSpan[] {
+  return draft.phases.map((p, i) => ({ name: p.name, first: p.at, last: (draft.phases[i + 1]?.at ?? draft.cards.length) - 1 }));
+}
+
+/** The name a card's Stage saves under, as from: names it. */
+function savedName(card: Card): string {
+  if (card.draft.kind === "runner") return card.draft.name.trim();
+  return card.stage.name || (card.draft.kind === "action" ? card.draft.action : "");
+}
+
+/** The phases: list Save writes: each Phase from its first kept Stage. A Phase whose Stages are all removed goes. */
+export function savedPhases(draft: PipelineDraft): Phase[] {
+  return phaseSpans(draft).flatMap((span) => {
+    const first = draft.cards.slice(span.first, span.last + 1).find((c) => !c.removed);
+    return first ? [{ name: span.name, from: savedName(first) }] : [];
+  });
+}
+
+/** The draft with a new blank Stage of `kind` after card `after`, in that card's Phase. */
+export function addDraftStage(draft: PipelineDraft, after: number, kind: "runner" | "action"): PipelineDraft {
+  const at = draft.cards.findIndex((c) => c.id === after);
+  const cards = addStage(draft.cards, after, kind);
+  return { ...draft, cards, phases: draft.phases.map((p) => (p.at > at ? { ...p, at: p.at + 1 } : p)) };
+}
+
+/**
+ * The draft with card `id` moved `by` places. Boundaries stay where they are, so a Stage moved past one changes
+ * Phase (LASSO-289 moves the boundary round it instead).
+ */
+export function moveDraftStage(draft: PipelineDraft, id: number, by: -1 | 1): PipelineDraft {
+  return { ...draft, cards: moveStage(draft.cards, id, by) };
+}
+
+/** The draft with card `id` removed or brought back; a new Stage that goes takes its place in its Phase with it. */
+export function removeDraftStage(draft: PipelineDraft, id: number): PipelineDraft {
+  const at = draft.cards.findIndex((c) => c.id === id);
+  const cards = removeStage(draft.cards, id);
+  if (cards.length === draft.cards.length) return { ...draft, cards };
+  return { ...draft, cards, phases: tidyPhases(draft.phases.map((p) => (p.at > at ? { ...p, at: p.at - 1 } : p)), cards.length) };
 }
 
 /** A copied Stage's fields that now differ from its source's, by the editor's field keys: `rounds`, `with.status`, and so on. */
@@ -338,5 +416,8 @@ export function pipelinePatch(pipeline: PipelineView, draft: PipelineDraft, para
   prune(patch as Record<string, unknown>);
   const order = kept.map((c) => (c.fresh ? stagePatch(c, params, draft.cards.indexOf(c)) : c.stage.name));
   if (kept.some((c) => c.fresh) || order.join("\n") !== pipeline.stages.map((s) => s.name).join("\n")) patch.order = order;
+  // phases: is written only when a from: would change, so an untouched block keeps its comments.
+  const phases = savedPhases(draft);
+  if (JSON.stringify(phases) !== JSON.stringify(pipeline.phases ?? [])) patch.phases = phases.length ? phases : null;
   return patch;
 }

@@ -76,3 +76,50 @@ export function StagesHead({ allOpen, onExpand }: { allOpen: boolean; onExpand: 
     </div>
   );
 }
+
+/** A Stage as a folded Phase box shows it: a dot in its kind's colour. */
+export interface PhaseDot {
+  kind: StageKind;
+  name: string;
+}
+
+export interface PhaseBoxProps {
+  name: string;
+  /** Its Stages, as counted in the header. */
+  count: number;
+  /** The Stage it runs through, for the header's tooltip. */
+  through: string;
+  dots: PhaseDot[];
+  folded: boolean;
+  onFold: () => void;
+  /** Its Stages, drawn on a line of their own; kept in the page while folded, only hidden. */
+  children: ReactNode;
+}
+
+/**
+ * One Phase of the Stage rail (LASSO-287): a header naming it, its Stage count and a fold toggle, over its Stages.
+ * Folded, it shows a dot per Stage instead. Folding is the view's own and never saved.
+ */
+export function PhaseBox({ name, count, through, dots, folded, onFold, children }: PhaseBoxProps) {
+  return (
+    <section className={folded ? "phase-box folded" : "phase-box"} data-role="phase-box" aria-label={name}>
+      <header className="phase-head" title={through ? "through " + through : undefined}>
+        <button type="button" className="sm quiet phase-fold" data-role="phase-fold" aria-expanded={!folded} aria-label={(folded ? "unfold " : "fold ") + name} onClick={onFold}>
+          {folded ? "▸" : "▾"}
+        </button>
+        <span className="phase-name">{name}</span>
+        <span className="phase-count">{`${count} Stage${count === 1 ? "" : "s"}`}</span>
+        {folded && (
+          <span className="phase-dots" data-role="phase-dots">
+            {dots.map((d, i) => (
+              <i key={i} className={"k-" + d.kind} title={d.name} />
+            ))}
+          </span>
+        )}
+      </header>
+      <div className="rail" hidden={folded}>
+        {children}
+      </div>
+    </section>
+  );
+}

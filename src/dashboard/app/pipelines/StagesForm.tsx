@@ -8,8 +8,8 @@ import { showNotice } from "../notice.tsx";
 import { BreakConfirm, confirmQuery, wouldBreak, type Breaking } from "./BreakConfirm.tsx";
 import { openProfileDrawer } from "../profiles/drawer.tsx";
 import { ProfileButton } from "../profiles/ProfileButton.tsx";
-import { firstLine, RailStage, StagesHead } from "./Rail.tsx";
-import { actionKeys, addStage, artifactKeys, changedFields, checkAction, FieldError, moveStage, paramsOf, pipelinePatch, removeStage, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
+import { firstLine, PhaseBox, RailStage, StagesHead, type StageKind } from "./Rail.tsx";
+import { actionKeys, addDraftStage, artifactKeys, changedFields, checkAction, FieldError, moveDraftStage, paramsOf, phaseSpans, pipelinePatch, removeDraftStage, resetField, sourceValue, stageTitle, type ActionDraft, type Card, type Params, type PipelineDraft, type RunnerDraft, draftOf } from "./stages.ts";
 
 /** A Pipeline file that loads, as the Stage editor takes it. */
 export type LoadedPipeline = PipelineFile & { pipeline: PipelineView };
@@ -123,6 +123,8 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
   const [busy, setBusy] = useState(false);
   const [breaking, setBreaking] = useState<Breaking | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
+  // The Phase boxes folded, by place; the view's own, never saved.
+  const [folded, setFolded] = useState<number[]>([]);
   const form = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
@@ -154,6 +156,9 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
       showNotice(error.message);
       const card = error.stage === null ? null : draft.cards[error.stage]!.id;
       if (card !== null) setOpen((c) => c.open || c.id === card);
+      const at = error.stage;
+      // A folded box opens to show the field.
+      if (at !== null) setFolded((f) => f.filter((k) => !spans[k] || at < spans[k].first || at > spans[k].last));
       setFocus({ id: card, selector: `[name="${error.field}"]` });
       return;
     }
@@ -185,7 +190,85 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
   const choices = draft.profile && !names.includes(draft.profile) ? [draft.profile, ...names] : names;
   const spendDefault = config.budget.spend;
   const kept = draft.cards.filter((c) => !c.removed).length;
+  const spans = phaseSpans(draft);
   let station = 0;
+
+  // One Stage card and the + after it; `i` is its place among all the cards.
+  const stageCard = (card: Card, i: number) => {
+    const label = card.stage.name || "the new Stage";
+    // The Pipelines that copy this Stage (LASSO-220), so an edit here is known to reach them.
+    const takers = card.fresh ? [] : (file.reusedBy ?? []).filter((r) => r.stages.includes(card.stage.name)).map((r) => r.pipeline);
+    const reused = card.reused;
+    const changed = changedFields(card, params);
+    // ✕ skips a Stage in its include, removes a use entry, or removes an own Stage (LASSO-222).
+    const goes = reused?.origin.how === "include" ? "skipped" : "removed";
+    const removeTitle = card.removed ? (reused?.skipped ? "copy this Stage again" : "keep this Stage") : kept === 1 ? "a Pipeline keeps at least one Stage" : card.fresh ? "drop this new Stage" : reused?.origin.how === "include" ? `skip this Stage of ${reused.origin.pipeline} on Save` : reused ? "remove this use on Save" : "remove this Stage on Save";
+    const tools = (
+      <>
+        {reused && (
+          <span className="reuse-tag" data-role="reuse-tag" title={`${reused.origin.how} ${reused.origin.pipeline}.${reused.origin.stage}`}>
+            {(reused.origin.how === "use" ? "use " : "from ") + reused.origin.pipeline}
+          </span>
+        )}
+        {changed.length > 0 && !card.removed && (
+          <span className="reuse-changed" data-role="changed-count">
+            {changed.length + " changed"}
+          </span>
+        )}
+        {takers.length > 0 && (
+          <span className="reused-by" data-role="reused-by" title={`Reused by ${takers.join(", ")}`}>
+            {"↗ " + takers.join(", ")}
+          </span>
+        )}
+        <span className="removed-note">{reused?.skipped ? "skipped from " + reused.origin.pipeline : goes + " on Save"}</span>
+        <span className="tools">
+          <button type="button" className="sm" data-role="move-up" title="run this Stage earlier" aria-label={`move ${label} up`} style={i === 0 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, -1))}>
+            ↑
+          </button>
+          <button type="button" className="sm" data-role="move-down" title="run this Stage later" aria-label={`move ${label} down`} style={i === draft.cards.length - 1 ? { visibility: "hidden" } : undefined} onClick={() => edit((d) => moveDraftStage(d, card.id, 1))}>
+            ↓
+          </button>
+          <button
+            type="button"
+            className="sm"
+            data-role="remove-stage"
+            aria-label={card.removed ? undefined : `remove ${label}`}
+            title={removeTitle}
+            disabled={!card.removed && kept === 1}
+            onClick={() => edit((d) => removeDraftStage(d, card.id))}
+          >
+            {card.removed ? (reused?.skipped ? "Keep" : "Undo") : "✕"}
+          </button>
+        </span>
+      </>
+    );
+    const shared = {
+      card,
+      station: card.removed ? "" : String(++station),
+      tools,
+      hint: hintsFor(card, changed, (change) => editStage(card.id, change)),
+      onToggle: () => setOpen((c) => (c.id === card.id ? !c.open : c.open)),
+    };
+    return (
+      <Fragment key={card.id}>
+        {card.draft.kind === "wait" ? (
+          <WaitCard {...shared} />
+        ) : card.draft.kind === "action" ? (
+          <ActionCard {...shared} draft={card.draft} params={params} onEdit={(change) => editStage(card.id, change)} />
+        ) : (
+          <RunnerCard {...shared} draft={card.draft} params={params} pipeline={file.name} pipelineProfile={draft.profile || null} config={config} onConfig={setConfig} onEdit={(change) => editStage(card.id, change)} />
+        )}
+        <AddStage
+          after={label}
+          onAdd={(kind) => {
+            const next = addDraftStage(draft, card.id, kind);
+            edit(() => next);
+            setFocus({ id: next.cards[i + 1]!.id, selector: ".stage-fields input, .stage-fields select" });
+          }}
+        />
+      </Fragment>
+    );
+  };
 
   return (
     <form ref={form} className={dirty ? "pipe-form dirty" : "pipe-form"} data-role="pipeline-fields" onSubmit={submit}>
@@ -209,82 +292,27 @@ function Editor({ file, params, start, onSaved }: { file: LoadedPipeline; params
         </div>
       </section>
       <StagesHead allOpen={allOpen} onExpand={() => setOpen(() => !allOpen)} />
-      <div className="rail" data-role="stage-list">
-        {draft.cards.map((card, i) => {
-          const label = card.stage.name || "the new Stage";
-          // The Pipelines that copy this Stage (LASSO-220), so an edit here is known to reach them.
-          const takers = card.fresh ? [] : (file.reusedBy ?? []).filter((r) => r.stages.includes(card.stage.name)).map((r) => r.pipeline);
-          const reused = card.reused;
-          const changed = changedFields(card, params);
-          // ✕ skips a Stage in its include, removes a use entry, or removes an own Stage (LASSO-222).
-          const goes = reused?.origin.how === "include" ? "skipped" : "removed";
-          const removeTitle = card.removed ? (reused?.skipped ? "copy this Stage again" : "keep this Stage") : kept === 1 ? "a Pipeline keeps at least one Stage" : card.fresh ? "drop this new Stage" : reused?.origin.how === "include" ? `skip this Stage of ${reused.origin.pipeline} on Save` : reused ? "remove this use on Save" : "remove this Stage on Save";
-          const tools = (
-            <>
-              {reused && (
-                <span className="reuse-tag" data-role="reuse-tag" title={`${reused.origin.how} ${reused.origin.pipeline}.${reused.origin.stage}`}>
-                  {(reused.origin.how === "use" ? "use " : "from ") + reused.origin.pipeline}
-                </span>
-              )}
-              {changed.length > 0 && !card.removed && (
-                <span className="reuse-changed" data-role="changed-count">
-                  {changed.length + " changed"}
-                </span>
-              )}
-              {takers.length > 0 && (
-                <span className="reused-by" data-role="reused-by" title={`Reused by ${takers.join(", ")}`}>
-                  {"↗ " + takers.join(", ")}
-                </span>
-              )}
-              <span className="removed-note">{reused?.skipped ? "skipped from " + reused.origin.pipeline : goes + " on Save"}</span>
-              <span className="tools">
-                <button type="button" className="sm" data-role="move-up" title="run this Stage earlier" aria-label={`move ${label} up`} style={i === 0 ? { visibility: "hidden" } : undefined} onClick={() => editCards((cards) => moveStage(cards, card.id, -1))}>
-                  ↑
-                </button>
-                <button type="button" className="sm" data-role="move-down" title="run this Stage later" aria-label={`move ${label} down`} style={i === draft.cards.length - 1 ? { visibility: "hidden" } : undefined} onClick={() => editCards((cards) => moveStage(cards, card.id, 1))}>
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  className="sm"
-                  data-role="remove-stage"
-                  aria-label={card.removed ? undefined : `remove ${label}`}
-                  title={removeTitle}
-                  disabled={!card.removed && kept === 1}
-                  onClick={() => editCards((cards) => removeStage(cards, card.id))}
+      <div className={spans.length ? "phase-boxes" : "rail"} data-role="stage-list">
+        {spans.length
+          ? spans.map((span, k) => {
+              const cards = draft.cards.slice(span.first, span.last + 1);
+              const shown = cards.filter((c) => !c.removed);
+              const shut = folded.includes(k);
+              return (
+                <PhaseBox
+                  key={k}
+                  name={span.name}
+                  count={shown.length}
+                  through={shown.length ? stageTitle(shown[shown.length - 1]!) : ""}
+                  dots={shown.map((c) => ({ kind: cardKind(c), name: stageTitle(c) }))}
+                  folded={shut}
+                  onFold={() => setFolded((f) => (shut ? f.filter((x) => x !== k) : [...f, k]))}
                 >
-                  {card.removed ? (reused?.skipped ? "Keep" : "Undo") : "✕"}
-                </button>
-              </span>
-            </>
-          );
-          const shared = {
-            card,
-            station: card.removed ? "" : String(++station),
-            tools,
-            hint: hintsFor(card, changed, (change) => editStage(card.id, change)),
-            onToggle: () => setOpen((c) => (c.id === card.id ? !c.open : c.open)),
-          };
-          return (
-            <Fragment key={card.id}>
-              {card.draft.kind === "wait" ? (
-                <WaitCard {...shared} />
-              ) : card.draft.kind === "action" ? (
-                <ActionCard {...shared} draft={card.draft} params={params} onEdit={(change) => editStage(card.id, change)} />
-              ) : (
-                <RunnerCard {...shared} draft={card.draft} params={params} pipeline={file.name} pipelineProfile={draft.profile || null} config={config} onConfig={setConfig} onEdit={(change) => editStage(card.id, change)} />
-              )}
-              <AddStage
-                after={label}
-                onAdd={(kind) => {
-                  const next = addStage(draft.cards, card.id, kind);
-                  edit((d) => ({ ...d, cards: next }));
-                  setFocus({ id: next[i + 1]!.id, selector: ".stage-fields input, .stage-fields select" });
-                }}
-              />
-            </Fragment>
-          );
-        })}
+                  {cards.map((card, j) => stageCard(card, span.first + j))}
+                </PhaseBox>
+              );
+            })
+          : draft.cards.map(stageCard)}
       </div>
       {breaking && <BreakConfirm breaking={breaking} action="Save anyway" onCancel={() => setBreaking(null)} />}
       <div className="savebar">
@@ -336,6 +364,9 @@ interface CardProps {
   hint: Hint;
   onToggle: () => void;
 }
+
+/** The kind a card is drawn as, for its station and its dot in a folded Phase box. */
+const cardKind = (card: Card): StageKind => (card.draft.kind === "runner" ? (card.draft.human ? "human" : "runner") : card.draft.kind);
 
 const stageClass = (card: Card) => [card.fresh && "fresh", card.removed && "removed", card.reused && "reused", card.removed && card.reused?.skipped && "skipped"].filter(Boolean).join(" ");
 

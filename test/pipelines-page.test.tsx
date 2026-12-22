@@ -311,6 +311,35 @@ describe("a Pipeline's editor", () => {
   });
 });
 
+describe("a Pipeline with Phases (LASSO-287)", () => {
+  const PHASED: PipelineView = { ...DEFAULT, phases: [{ name: "Plan", from: "plan" }, { name: "Tell", from: "notify" }] };
+
+  it("splits the editor's Stages into a box per Phase, and saves an edit without touching phases:", async () => {
+    const laisso = fakeLaisso({ default: { text: DEFAULT_TEXT, pipeline: PHASED, problem: null } });
+    await showPage("default");
+    await screen.findByText("Pipeline settings");
+    const boxes = [...document.querySelectorAll<HTMLElement>('[data-role="phase-box"]')];
+    expect(boxes.map((b) => b.querySelector(".phase-name")!.textContent)).toEqual(["Plan", "Tell"]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "fold Plan" }));
+    expect(boxes[0]!.querySelector('[data-role="phase-dots"] i')!.className).toBe("k-runner");
+    await user.click(screen.getByRole("button", { name: /^notify/ }));
+    const status = within(boxes[1]!).getByRole("textbox", { name: "status" });
+    await user.clear(status);
+    await user.type(status, "Done");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(laisso.sent).toHaveLength(1));
+    expect(laisso.sent[0]!.body).toEqual({ stages: { notify: { with: { status: "Done" } } } });
+  });
+
+  it("draws a Pipeline without Phases as today", async () => {
+    fakeLaisso();
+    await showPage("default");
+    await screen.findByText("Pipeline settings");
+    expect(document.querySelector('[data-role="phase-box"]')).toBeNull();
+  });
+});
+
 describe("a frozen Version", () => {
   const frozen = (deleted: boolean): PipelineVersionView => ({ name: "default", version: 2, createdAt: new Date(Date.now() - 3 * 60_000).toISOString(), live: 1, deleted, pipeline: DEFAULT });
 
@@ -332,6 +361,27 @@ describe("a frozen Version", () => {
     expect(plan.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("rounds 2")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Collapse all" })).toBeTruthy();
+  });
+
+  it("draws the Version's own Phases as boxes, all open, and a Version without Phases as one line", async () => {
+    const laisso = fakeLaisso();
+    const ship = { kind: "action" as const, name: "ship", label: "ship", action: "deploy", with: {} };
+    laisso.state.frozen["default/v2"] = { ...frozen(false), pipeline: { ...DEFAULT, stages: [...DEFAULT.stages, ship], phases: [{ name: "Planning", from: "plan" }, { name: "Ship", from: "notify" }] } };
+    laisso.state.frozen["default/v1"] = { ...frozen(false), version: 1 };
+    const view = await showPage("default", 2);
+    await screen.findByText("default v2");
+    const boxes = [...document.querySelectorAll<HTMLElement>('[data-role="phase-box"]')];
+    expect(boxes.map((b) => b.querySelector(".phase-head")!.textContent)).toEqual(["▾Planning1 Stage", "▾Ship2 Stages"]);
+    expect(boxes.map((b) => b.querySelector(".phase-head")!.getAttribute("title"))).toEqual(["through plan", "through ship"]);
+    expect(boxes.map((b) => [...b.querySelectorAll(".stage .nm")].map((n) => n.textContent))).toEqual([["plan"], ["notify", "ship"]]);
+    expect(boxes.every((b) => !b.querySelector(".rail")!.hasAttribute("hidden"))).toBe(true);
+    // Read-only: no Phase name to edit, nothing to save.
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+    view.rerender(<PipelinesPage name="default" version={1} visit={2} />);
+    await screen.findByText("default v1");
+    expect(document.querySelector('[data-role="phase-box"]')).toBeNull();
+    expect(document.querySelectorAll(".pipe-form > .rail > .stage")).toHaveLength(2);
   });
 
   it("says when the Pipeline is gone, and when there is no such Version", async () => {

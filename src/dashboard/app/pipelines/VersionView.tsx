@@ -4,7 +4,8 @@ import { relative } from "../../metro.ts";
 import { api } from "../api.ts";
 import { EditorHead } from "../Setting.tsx";
 import { pipelineHref } from "./href.ts";
-import { firstLine, RailStage, StagesHead } from "./Rail.tsx";
+import { phaseLayout } from "../../../pipeline/phases.ts";
+import { firstLine, PhaseBox, RailStage, StagesHead, type StageKind } from "./Rail.tsx";
 
 const Ro = ({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) => (
   <div className={wide ? "ro wide" : "ro"}>
@@ -18,6 +19,8 @@ const Value = ({ label, value }: { label: string; value: string }) => (
   </Ro>
 );
 
+const kindOf = (s: StageFields): StageKind => (s.kind === "runner" ? (s.human ? "human" : "runner") : s.kind);
+
 const yes = (b: boolean) => (b ? "yes" : "no");
 const budgetText = (b: { rounds?: number; attempts?: number; wallTime?: string }) =>
   (["rounds", "attempts", "wallTime"] as const)
@@ -30,6 +33,8 @@ export function VersionView({ name, version }: { name: string; version: number }
   const [v, setV] = useState<PipelineVersionView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<boolean[]>([]);
+  // The Phase boxes folded, by place; all open to start.
+  const [folded, setFolded] = useState<number[]>([]);
   useEffect(() => {
     api<PipelineVersionView>("/api/pipelines/" + encodeURIComponent(name) + "/versions/" + version).then(
       (read) => {
@@ -45,6 +50,8 @@ export function VersionView({ name, version }: { name: string; version: number }
   if (!v) return null;
   const pipeline = v.pipeline;
   const allOpen = open.every(Boolean);
+  // The Version's own Phases, as it was frozen with them; null draws one line as before.
+  const layout = phaseLayout({ stages: pipeline.stages, phases: pipeline.phases, index: -1, state: "active", display: "quiet" });
   const stage = (s: StageFields, i: number) => {
     const toggle = () => setOpen(open.map((o, j) => (j === i ? !o : o)));
     if (s.kind === "action")
@@ -108,7 +115,29 @@ export function VersionView({ name, version }: { name: string; version: number }
           </div>
         </section>
         <StagesHead allOpen={allOpen} onExpand={() => setOpen(open.map(() => !allOpen))} />
-        <div className="rail">{pipeline.stages.map(stage)}</div>
+        {layout ? (
+          <div className="phase-boxes">
+            {layout.phases.map((p, k) => {
+              const stages = pipeline.stages.slice(p.first, p.last + 1);
+              const shut = folded.includes(k);
+              return (
+                <PhaseBox
+                  key={k}
+                  name={p.name}
+                  count={p.count}
+                  through={stages[stages.length - 1]!.name}
+                  dots={stages.map((s) => ({ kind: kindOf(s), name: s.name }))}
+                  folded={shut}
+                  onFold={() => setFolded((f) => (shut ? f.filter((x) => x !== k) : [...f, k]))}
+                >
+                  {stages.map((s, j) => stage(s, p.first + j))}
+                </PhaseBox>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rail">{pipeline.stages.map(stage)}</div>
+        )}
       </div>
     </div>
   );

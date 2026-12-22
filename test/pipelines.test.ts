@@ -448,6 +448,17 @@ describe("Pipeline views and Phases", () => {
     await intake(laisso, "A");
     expect((await laisso.api<PipelineVersionView>("/api/pipelines/work/versions/1")).pipeline.phases).toEqual(phases);
   });
+
+  it("rewrites the phases: list the editor sends with a rename of the Stage a Phase starts at (LASSO-287)", async () => {
+    const PHASED = WORK + "\nphases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: notes\n";
+    const laisso = await laissoWith({ work: PHASED });
+    const phases = [{ name: "Build", from: "implement" }, { name: "Write-up", from: "write" }];
+    await laisso.api("/api/pipelines/work", { method: "PATCH", body: json({ stages: { notes: { name: "write" } }, phases }) });
+    const text = await pipelineText(laisso, "work");
+    expect(text).toContain("# The work Pipeline. Keep this comment.");
+    expect(text).toContain("phases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: write\n");
+    expect((await laisso.api<PipelineFile>("/api/pipelines/work")).pipeline!.phases).toEqual(phases);
+  });
 });
 
 describe("config.yaml", () => {

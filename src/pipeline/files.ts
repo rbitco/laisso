@@ -34,6 +34,8 @@ export interface PipelinePatch {
   budget?: Record<string, unknown> | null;
   stages?: Record<string, Record<string, unknown>>;
   order?: Array<string | Record<string, unknown>>;
+  /** The whole phases: list, replacing the file's; null removes it. */
+  phases?: Array<{ name: string; from: string }> | null;
 }
 
 /** The Pipeline files under the Laisso home, edited in place with their comments kept. */
