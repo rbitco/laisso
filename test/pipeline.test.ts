@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { checkActions, checkProfiles, parsePipeline, PipelineError } from "../src/pipeline/load.ts";
 import { DEFAULT_PIPELINE_YAML } from "../src/pipeline/default.ts";
+import { PR_REVIEW_PIPELINE_YAML } from "../src/pipeline/pr-review.ts";
 
 // Seam two, pure: every rule of the spec's Pipeline format, each with a
 // failing case (LASSO-40), and one Pipeline that uses every field.
@@ -203,6 +204,11 @@ describe("phases", () => {
   ];
   it.each(REFUSED)("refuses %s, naming the Pipeline, Phase and Stage", (_what, phases, message) => {
     expect(() => parsePipeline("p", withPhases(phases))).toThrow(new PipelineError(message));
+  });
+
+  it("is left out of the built-in Pipelines (LASSO-290)", () => {
+    expect("phases" in parsePipeline("default", DEFAULT_PIPELINE_YAML)).toBe(false);
+    expect("phases" in parsePipeline("pr-review", PR_REVIEW_PIPELINE_YAML)).toBe(false);
   });
 
   it("is allowed in a parts Pipeline", () => {

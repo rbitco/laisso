@@ -121,6 +121,12 @@ and only if it is installed for that Stage's Runner. Show the whole
 Pipeline before writing it, then set each repo's `pipeline:` to the one it
 should use.
 
+If the Pipeline comes to about 8 Stages or more, mention Phases: named
+runs of Stages that only change how a long Pipeline is shown, such as
+Planning, Build and Ship. Offer to add `phases:` as
+[pipelines.md](../laisso/pipelines.md#phases) says. For a shorter
+Pipeline, don't bring Phases up.
+
 **Done when** the Pipeline is written and checked line by line against
 [pipelines.md](../laisso/pipelines.md), since `laisso doctor` doesn't parse
 Pipelines.

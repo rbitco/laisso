@@ -27,6 +27,8 @@ Laisso uses them; say them that way to the user.
 3. **Make the change** in the files, following the reference that covers it:
    - `config.yaml` (repos, Actions, Budget, everything else): [config.md](config.md)
    - Pipelines and Stages, and Routes between them (`laisso route`): [pipelines.md](pipelines.md)
+   - Grouping a long Pipeline's Stages into Phases (`phases:`), and why
+     its Phases don't load: [pipelines.md](pipelines.md#phases)
    - Taking Stages from another Pipeline (`use`, `include`, `intake: false`),
      and why a Pipeline doesn't load: [pipelines.md](pipelines.md#reusing-stages).
      Before changing a Pipeline others reuse, find them (`grep -l
