@@ -226,8 +226,8 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
   const go = (to: Selection) => void (location.hash = ticketHref(t.id, to));
   const setFocus = (stage: string | null) => go(stage ? { stage } : null);
   const triggers = <Triggers ticket={t} onExtend={() => setEditing(true)} refresh={refresh} />;
-  // The Phase the Metro shows (LASSO-284); null when the Pipeline has no Phases.
-  const phases = usePhaseChoice(t);
+  // The Phase the Metro shows (LASSO-284): a Stage link opens its Stage's Phase (LASSO-285); null with no Phases.
+  const phases = usePhaseChoice(t, narrowed);
   return (
     <>
       <TitleBar ticket={t} refresh={refresh}>

@@ -1394,6 +1394,94 @@ describe("the Phase stepper (LASSO-284)", () => {
     await waitFor(() => expect(laisso.sent).toEqual([{ method: "POST", route: "/api/tickets/A/send", body: { stage: "open-pr" } }]));
   });
 
+  const route = (key: string, from: string, to: string, used = 1): RouteArcView => ({ key, kind: "route", from, to, route: key, budget: { used, limit: 3 }, spent: false, records: [] });
+  const send = (from: string, to: string): RouteArcView => ({ key: `send:${from}:${to}`, kind: "send", from, to, route: null, budget: null, spent: false, records: [] });
+  const chips = (side: "arriving" | "leaving") => [...document.querySelectorAll<HTMLButtonElement>(`[data-role="phase-${side}"] .phase-chip`)].map((b) => b.textContent);
+  const chip = (key: string) => document.querySelector<HTMLButtonElement>(`[data-role="flow"] [data-chip="${key}"]`)!;
+  /** The Ticket moved on to `stage` (by index), as Laisso announces it. */
+  const moveTo = (laisso: ReturnType<typeof fakeLaisso>, index: number) => {
+    const [name, phase] = NAMES[index]!;
+    laisso.state.tickets.A = { ...laisso.state.tickets.A!, stage: { ...laisso.state.tickets.A!.stage, name, label: name, index, phase } };
+    act(() => void events().dispatchEvent(new MessageEvent("ticket", { data: JSON.stringify({ ticket: "A" }) })));
+  };
+
+  it("shows Routes and sends crossing Phases as chips at the Metro's edges, arriving on the left and leaving on the right (LASSO-285)", async () => {
+    fakeLaisso([phased("A", { arcs: [route("ci-failed", "ci", "implement"), send("implement", "plan"), route("retest", "unit-tests", "implement", 2)] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(chips("arriving")).toEqual(["↩ from Ship · ci (ci-failed 1/3)"]);
+    expect(chips("leaving")).toEqual(["↪ to Planning · plan (sent by you)"]);
+    // The Route inside Build is an arc, not a chip.
+    expect(arcKeys()).toEqual(["retest"]);
+    expect(chip("send:implement:plan").className).toBe("phase-chip send");
+    await user.click(tab("Ship"));
+    expect(chips("arriving")).toEqual([]);
+    expect(document.querySelector('[data-role="phase-arriving"]')).toBeNull();
+    expect(chips("leaving")).toEqual(["↪ to Build · implement (ci-failed 1/3)"]);
+    await user.click(tab("Planning"));
+    expect(chips("arriving")).toEqual(["↩ from Build · implement (sent by you)"]);
+    expect(chips("leaving")).toEqual([]);
+  });
+
+  it("opens a cross-Phase chip's Route records on a click, as an arc does, and closes them on a second (LASSO-285)", async () => {
+    const record: RouteRecordView = { visit: 7, number: 2, to: "implement", at: T0, chosenBy: "check", route: "ci-failed", budget: { used: 1, limit: 3 }, text: null, replaces: false, note: "CI failed" };
+    fakeLaisso([phased("A", { arcs: [{ ...route("ci-failed", "ci", "implement"), records: [record] }] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    const records = () => document.querySelector<HTMLElement>('[data-role="route-records"]');
+    expect(records()).toBeNull();
+    await user.click(chip("ci-failed"));
+    expect(within(records()!).getByRole("heading").textContent).toBe("Route ci-failed · ci → implement");
+    expect(within(records()!).getByText("Note: CI failed")).toBeTruthy();
+    expect(chip("ci-failed").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("ci-failed").classList.contains("sel")).toBe(true);
+    await user.click(chip("ci-failed"));
+    expect(records()).toBeNull();
+  });
+
+  it("follows the Ticket into its next Phase while its Phase is shown (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    moveTo(laisso, 5);
+    await waitFor(() => expect(tab("Ship").getAttribute("aria-selected")).toBe("true"));
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    expect(back()).toBeNull();
+  });
+
+  it("follows the Ticket when its Phase was chosen by a tab click (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Planning"));
+    await user.click(tab("Build"));
+    moveTo(laisso, 5);
+    await waitFor(() => expect(tab("Ship").getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("stays on another Phase when the Ticket moves, and the Back link names its new Phase (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Planning"));
+    expect(back()!.textContent).toBe("Back to Build");
+    moveTo(laisso, 5);
+    await waitFor(() => expect(back()!.textContent).toBe("Back to Ship"));
+    expect(tab("Planning").getAttribute("aria-selected")).toBe("true");
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+    expect(tab("Ship").classList.contains("current")).toBe(true);
+  });
+
+  it("opens the Phase of the Stage a Stage link names, on load and when the link changes (LASSO-285)", async () => {
+    fakeLaisso([phased("A")]);
+    await showRouted("#A/stages/ci");
+    expect(tab("Ship").getAttribute("aria-selected")).toBe("true");
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    expect(back()!.textContent).toBe("Back to Build");
+    act(() => void (location.hash = "#A/stages/plan"));
+    await waitFor(() => expect(tab("Planning").getAttribute("aria-selected")).toBe("true"));
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+  });
+
   it("shows today's Metro with no tabs when the Pipeline has no Phases", async () => {
     fakeLaisso([ticket("A")]);
     await showPage("A");

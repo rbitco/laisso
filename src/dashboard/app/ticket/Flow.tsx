@@ -3,7 +3,7 @@ import type { TicketDetail } from "../../../api/views.ts";
 import { duration, metroDiagram, relative, sessionsForStage } from "../../metro.ts";
 import { sessionLabel } from "./SessionPane.tsx";
 import { SendPopover } from "./Send.tsx";
-import { PhaseStepper, scopeToPhase, type PhaseChoice } from "./PhaseStepper.tsx";
+import { PhaseEdge, phaseEdges, PhaseStepper, scopeToPhase, type PhaseChoice } from "./PhaseStepper.tsx";
 
 const LEGEND =
   "Filled stations are done, the ringed station is current, a stop sign is Flagged, ticks are action Stages. The orbit above a repeating Stage is PR feedback with Rounds used of Budget on its badge; a small orbit counts attempts. An arc over the track is a Route that fired, with times taken of its Budget, red once spent; a dashed arc is your sends. A dashed tag under a station is a Version upgrade. Click a station to filter Sessions, or an arc or upgrade tag to see its records; hover a station to send the Ticket there.";
@@ -19,7 +19,8 @@ interface Hovered {
  * The Metro flow diagram in its panel; a station click selects that Stage, and a second click clears it. Hovering a
  * station offers Send here (LASSO-197), which opens the Send popover for it; the offer stays on the last station
  * hovered until the pointer leaves the panel. An arc click selects that Route's arc (LASSO-199), and a second clears it.
- * With Phases (LASSO-284), a row of Phase tabs sits over the diagram, which draws only the chosen Phase's Stages.
+ * With Phases (LASSO-284), a row of Phase tabs sits over the diagram, which draws only the chosen Phase's Stages;
+ * Routes and sends crossing into or out of that Phase are chips at its left and right edges (LASSO-285).
  */
 export function Flow({ ticket, phases, focus, onFocus, arc, onArc, refresh }: { ticket: TicketDetail; phases: PhaseChoice | null; focus: string | null; onFocus: (stage: string | null) => void; arc: string | null; onArc: (arc: string | null) => void; refresh: () => Promise<void> }) {
   const click = (ev: MouseEvent) => {
@@ -59,6 +60,7 @@ export function Flow({ ticket, phases, focus, onFocus, arc, onArc, refresh }: { 
   };
   const unavailable = ticket.send?.unavailable ?? undefined;
   const drawn = phases ? scopeToPhase(ticket, phases.layout.phases[phases.chosen]!) : ticket;
+  const edges = phases && phaseEdges(ticket, phases.layout, phases.chosen);
   // Another Phase's stations replace these, so an offer on one of these would point nowhere.
   const choice = phases && {
     ...phases,
@@ -72,7 +74,11 @@ export function Flow({ ticket, phases, focus, onFocus, arc, onArc, refresh }: { 
     <div className="flow-wrap" ref={panel} onMouseLeave={leave}>
       <div className="flow" data-role="flow">
         {choice && <PhaseStepper ticket={ticket} choice={choice} />}
-        <div ref={box} onClick={click} onMouseOver={over} dangerouslySetInnerHTML={{ __html: metroDiagram(drawn, focus, width, arc) }} />
+        <div className={edges ? "phase-track" : undefined}>
+          {edges && <PhaseEdge side="arriving" chips={edges.arriving} arc={arc} onArc={onArc} />}
+          <div ref={box} onClick={click} onMouseOver={over} dangerouslySetInnerHTML={{ __html: metroDiagram(drawn, focus, width, arc) }} />
+          {edges && <PhaseEdge side="leaving" chips={edges.leaving} arc={arc} onArc={onArc} />}
+        </div>
         <div className="legend">{LEGEND}</div>
       </div>
       {ticket.send && hovered && !sending && (

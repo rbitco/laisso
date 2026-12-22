@@ -329,6 +329,12 @@ const ARC_LANE = 22;
 /** How far right of a station's centre an arc leaves it, and how far left one arrives. */
 const ARC_LEG = 6;
 
+/** What an arc is labelled with at its peak: the Route's name and its used/limit badge, or "sent by you" for sends. */
+export function arcLabel(a: RouteArcView): { name: string; badge: string } {
+  if (a.kind === "send") return { name: "sent by you" + (a.records.length > 1 ? ` ×${a.records.length}` : ""), badge: "" };
+  return { name: a.route!, badge: a.budget ? `${a.budget.used}/${a.budget.limit}` : "" };
+}
+
 /**
  * The Route arcs (LASSO-199), from source station to target over a band at the top of the diagram: the shortest in
  * the lowest lane, so arcs nest. Each is labelled at its peak with the Route's name and used/limit, red once spent; a
@@ -353,8 +359,7 @@ function routeArcsSvg(arcs: RouteArcView[], xOf: Map<string, number>, foot: numb
     const send = a.kind === "send";
     const sel = a.key === selected;
     const colour: Colour = send ? "warn" : "accent";
-    const name = send ? "sent by you" + (a.records.length > 1 ? ` ×${a.records.length}` : "") : a.route!;
-    const badge = !send && a.budget ? `${a.budget.used}/${a.budget.limit}` : "";
+    const { name, badge } = arcLabel(a);
     const nameW = Math.round(name.length * 6.2) + 14;
     const badgeW = badge ? Math.round(badge.length * 6) + 10 : 0;
     const w = nameW + badgeW;

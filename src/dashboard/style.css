@@ -840,3 +840,13 @@ textarea.raw.pr-lists-yaml { min-height: 200px; }
 .phase-tab .phase-bar > span { display: block; height: 100%; background: var(--good); }
 .phase-tab .phase-count { font-size: 11px; color: var(--muted); }
 .phase-back { font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* Routes and sends crossing Phases (LASSO-285): chips at the scoped Metro's left (arriving) and right (leaving) edges. */
+.phase-track { display: flex; align-items: center; gap: 10px; }
+.phase-track > :not(.phase-edge) { flex: 1 1 0; min-width: 0; }
+.phase-edge { display: grid; gap: 6px; flex: 0 1 auto; max-width: 30%; }
+.phase-edge.leaving { justify-items: end; }
+.phase-chip { font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--accent); border: 1px solid var(--accent); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-chip.send { color: var(--amber); border: 1px dashed var(--amber); }
+.phase-chip.spent { color: var(--crit); border-color: var(--crit); }
+.phase-chip:hover { background: var(--surface2); }
+.phase-chip.sel { border-width: 2px; padding: 1px 7px; font-weight: 600; }
