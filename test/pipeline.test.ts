@@ -166,3 +166,46 @@ describe("the default Pipeline", () => {
     ]);
   });
 });
+
+// Phases (LASSO-281): a top-level list of { name, from }, each running to the Stage before the next one's from.
+describe("phases", () => {
+  const FOUR = "stages:\n  - name: grill\n    prompt: g\n  - name: plan\n    prompt: p\n  - name: implement\n    prompt: i\n  - name: review\n    prompt: r\n";
+  const withPhases = (phases: string) => FOUR + "phases:\n" + phases;
+
+  it("loads them in Stage order, names trimmed, so every Stage belongs to exactly one", () => {
+    const pipeline = parsePipeline("p", withPhases("  - name: '  Planning '\n    from: grill\n  - name: Code review\n    from: review\n"));
+    expect(pipeline.phases).toEqual([
+      { name: "Planning", from: "grill" },
+      { name: "Code review", from: "review" },
+    ]);
+  });
+
+  it("allows a single Phase covering every Stage", () => {
+    expect(parsePipeline("p", withPhases("  - name: All\n    from: grill\n")).phases).toEqual([{ name: "All", from: "grill" }]);
+  });
+
+  it("leaves the field out when the file has none, so the definition JSON is as before Phases", () => {
+    const pipeline = parsePipeline("p", FOUR);
+    expect("phases" in pipeline).toBe(false);
+    expect(JSON.stringify(pipeline)).not.toContain("phases");
+  });
+
+  const REFUSED: Array<[string, string, string]> = [
+    ["a first Phase that doesn't start at the first Stage", "  - name: Build\n    from: plan\n", "Pipeline p Phase Build starts at plan, but the first Phase must start at the first Stage, grill"],
+    ["a from: naming a Stage the Pipeline doesn't have", "  - name: Planning\n    from: grill\n  - name: Build\n    from: implemnt\n", "Pipeline p Phase Build: from implemnt is not a Stage of this Pipeline"],
+    ["two Phases starting at one Stage", "  - name: Planning\n    from: grill\n  - name: Build\n    from: plan\n  - name: Ship\n    from: plan\n", "Pipeline p: Phases Build and Ship both start at Stage plan"],
+    ["a list out of Stage order", "  - name: Planning\n    from: grill\n  - name: Ship\n    from: review\n  - name: Build\n    from: implement\n", "Pipeline p Phase Build starts at implement, before Phase Ship at review; list Phases in Stage order"],
+    ["two Phases sharing a name", "  - name: Build\n    from: grill\n  - name: Build\n    from: plan\n", "Pipeline p has two Phases named Build"],
+    ["an empty name", "  - name: '  '\n    from: grill\n", "Pipeline p phase 1 needs a name"],
+    ["a field other than name and from", "  - name: Planning\n    from: grill\n    colour: blue\n", "Pipeline p phase 1: colour is not a field of a Phase; it takes name and from"],
+    ["a Phase with no from", "  - name: Planning\n", "Pipeline p Phase Planning needs from: <Stage>"],
+    ["phases that are not a list", "  Planning: grill\n", "Pipeline p: phases must be a list, each with name and from"],
+  ];
+  it.each(REFUSED)("refuses %s, naming the Pipeline, Phase and Stage", (_what, phases, message) => {
+    expect(() => parsePipeline("p", withPhases(phases))).toThrow(new PipelineError(message));
+  });
+
+  it("is allowed in a parts Pipeline", () => {
+    expect(parsePipeline("p", "intake: false\n" + withPhases("  - name: All\n    from: grill\n")).phases).toHaveLength(1);
+  });
+});

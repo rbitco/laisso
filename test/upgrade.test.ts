@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { startLaissoWithRepos, waitFor, claudeFixture, type Laisso, type LaissoConfig } from "./harness.ts";
+import { startLaissoWithRepos, waitFor, claudeFixture, runCli, type Laisso, type LaissoConfig } from "./harness.ts";
 import type { TicketDetail, IntakeResult } from "../src/api/views.ts";
 import type { UpgradePlan } from "../src/session/upgrade.ts";
 import type { TickChange } from "../src/server/tick.ts";
@@ -246,5 +246,41 @@ describe("upgrading a Ticket holding before a Route", () => {
       expect.objectContaining({ stage: "gate", skipped_at: null, left_at: expect.any(String) }),
       expect.objectContaining({ stage: "polish", arrived_by: "walk", version: 2 }),
     ]);
+  });
+});
+
+// Phases (LASSO-281) are part of a Version: a Phase-only edit is numbered at the next Intake, a Ticket keeps its own
+// Version's Phases, and Upgrade brings the new ones, keeping the Stage with no picker since the Stages are unchanged.
+describe("upgrading a Ticket to new Phases", () => {
+  it("numbers a Phase-only edit at the next Intake, and brings the Phases on Upgrade with the Stage kept", async () => {
+    const laisso = await laissoWith(ROUTED);
+    await gate(laisso);
+    const ticket = await add(laisso);
+    const before = await rested(laisso, ticket.id);
+    expect(before.stage.name).toBe("polish");
+    expect("phases" in before).toBe(false);
+    expect("phase" in before.stage).toBe(false);
+    expect(before.stages.some((s) => "phase" in s)).toBe(false);
+
+    await edit(laisso, ROUTED + "phases:\n  - name: Build\n    from: implement\n  - name: Finish\n    from: polish\n");
+    const second = await laisso.api<IntakeResult>("/api/tickets", { method: "POST", body: json({ input: "Fix the footer", repo: "app", pipeline: "work" }) });
+    expect(second).toMatchObject({ pipelineVersion: 2, phases: [{ name: "Build", from: "implement" }, { name: "Finish", from: "polish" }], stage: { name: "implement", phase: "Build" } });
+    // The first Ticket keeps v1, which has no Phases.
+    const kept = await detailOf(laisso, ticket.id);
+    expect(kept).toMatchObject({ pipelineVersion: 1, pipelineDrift: "changed" });
+    expect("phases" in kept).toBe(false);
+
+    expect(await planOf(laisso, ticket.id)).toMatchObject({ from: 1, to: 2, fresh: false, stage: "polish", keeps: true, pick: null });
+    const after = await upgrade(laisso, ticket.id);
+    expect(after).toMatchObject({ pipelineVersion: 2, phases: [{ name: "Build" }, { name: "Finish" }], stage: { name: "polish", phase: "Finish" } });
+    expect(after.stages.map((s) => s.phase)).toEqual(["Build", "Build", "Finish", "Finish"]);
+
+    // laisso status --json is the same view, and the text names the Phase.
+    const cli = (args: string[]) => runCli(["status", ...args], laisso);
+    const shown = JSON.parse((await cli([ticket.id, "--json"])).stdout) as TicketDetail;
+    expect(shown.phases).toEqual(after.phases);
+    expect(shown.stage.phase).toBe("Finish");
+    expect((await cli([ticket.id])).stdout).toMatch(/^stage:\s+polish \(Finish, 1 of 2 · 3 of 4\)$/m);
+    expect((await cli([])).stdout).toContain("Finish › polish");
   });
 });

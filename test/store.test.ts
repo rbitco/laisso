@@ -10,6 +10,8 @@ import { Store, StoreTooNew, SCHEMA_VERSION, KEEP_BACKUPS } from "../src/store/s
 import { Tickets, type TicketRow } from "../src/store/tickets.ts";
 import { PrLinks } from "../src/store/links.ts";
 import { Prerequisites } from "../src/store/prerequisites.ts";
+import { PipelineVersions } from "../src/store/versions.ts";
+import { parsePipeline } from "../src/pipeline/load.ts";
 
 const PR = "https://github.com/owner/app/pull/7";
 
@@ -467,5 +469,28 @@ describe("a Ticket's PR links", () => {
     } finally {
       store.close();
     }
+  });
+});
+
+// Phases (LASSO-281) are part of the definition a Version freezes, and left out when a Pipeline has none.
+describe("Pipeline Versions and Phases", () => {
+  const WORK = "stages:\n  - name: work\n    prompt: Work.\n  - action: tracker.transition\n    with: { status: Done }\n";
+  // What a Laisso from before Phases stored for WORK, byte for byte.
+  const BEFORE = '{"name":"work","profile":null,"budget":{},"stages":[{"kind":"runner","name":"work","prompt":"Work.","skills":[],"profile":null,"human":false,"advance":true,"artifact":null,"repeat":null,"budget":{}},{"kind":"action","name":"transition-done","action":"tracker.transition","with":{"status":"Done"}}]}';
+
+  it("keeps the number of a Version stored before Phases for a Pipeline without them", () => {
+    const store = new Store(":memory:");
+    store.db.prepare("INSERT INTO pipeline_versions (pipeline, version, definition, created_at) VALUES ('work', 3, ?, '2026-01-01T00:00:00Z')").run(BEFORE);
+    expect(new PipelineVersions(store.db).pin(parsePipeline("work", WORK))).toBe(3);
+  });
+
+  it("numbers a Phase-only edit afresh, and keeps each Version's own Phases", () => {
+    const versions = new PipelineVersions(new Store(":memory:").db);
+    expect(versions.pin(parsePipeline("work", WORK))).toBe(1);
+    const phased = parsePipeline("work", WORK + "phases:\n  - name: All\n    from: work\n");
+    expect(versions.pin(phased)).toBe(2);
+    expect(versions.pin(phased)).toBe(2);
+    expect(versions.get("work", 1)!.phases).toBeUndefined();
+    expect(versions.get("work", 2)!.phases).toEqual([{ name: "All", from: "work" }]);
   });
 });

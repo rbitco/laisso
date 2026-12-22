@@ -9,6 +9,7 @@ import { detect } from "../src/intake/detect.ts";
 import { PipelineVersions } from "../src/store/versions.ts";
 import type { TicketRow } from "../src/store/tickets.ts";
 import { loadPipeline, resolveEntries, resolvePipeline, overlay, PipelineError, type ReadPipeline, type Stage } from "../src/pipeline/load.ts";
+import { breakage } from "../src/pipeline/impact.ts";
 
 // The resolver seam (LASSO-214..216): Pipelines loaded by name from in-memory texts.
 export const texts =
@@ -392,5 +393,40 @@ describe("Intake detection with a Pipeline that does not load", () => {
     const config = { ...DEFAULT_CONFIG, repos: { app: { path: "/a", tracker: "jira" as const, project: "APP", pipeline: "bug-fix", actions: {}, profiles: {}, default_profile: null } } };
     const d = detect(config, "Fix it", ["bug-fix", "default"], "app", ["bug-fix"]);
     expect(d.pipeline).toEqual({ suggestion: "default", choices: ["bug-fix", "default"], byRepo: { app: "default" } });
+  });
+});
+
+// Phases are checked after reuse is expanded (LASSO-235): from: names any Stage of the flat list, and include: brings
+// none of its source's Phases.
+describe("Phases of a reusing Pipeline", () => {
+  const SOURCE = "stages:\n  - name: plan\n    prompt: p\n  - name: implement\n    prompt: i\n  - name: review\n    prompt: r\nphases:\n  - name: Planning\n    from: plan\n  - name: Build\n    from: implement\n";
+
+  it("may start a Phase at a Stage copied by use: or include:, by its name here", () => {
+    const pipeline = resolvePipeline("bug-fix", texts({
+      source: SOURCE,
+      "bug-fix": "stages:\n  - use: source.plan\n    name: think\n  - name: fix\n    prompt: f\n  - include: source\n    from: implement\nphases:\n  - name: Think\n    from: think\n  - name: Fix\n    from: fix\n  - name: Ship\n    from: review\n",
+    }));
+    expect(pipeline.phases).toEqual([
+      { name: "Think", from: "think" },
+      { name: "Fix", from: "fix" },
+      { name: "Ship", from: "review" },
+    ]);
+  });
+
+  it("takes none of an included source's Phases", () => {
+    const pipeline = resolvePipeline("copy", texts({ source: SOURCE, copy: "stages:\n  - include: source\n" }));
+    expect(pipeline.stages.map((s) => s.name)).toEqual(["plan", "implement", "review"]);
+    expect("phases" in pipeline).toBe(false);
+  });
+
+  it("stops loading, as reuse breakage, when a source edit puts a Stage in front of its first Phase or renames a from:", () => {
+    const plain = SOURCE.slice(0, SOURCE.indexOf("phases:"));
+    const files = { source: plain, copy: "stages:\n  - include: source\nphases:\n  - name: Planning\n    from: plan\n  - name: Ship\n    from: review\n" };
+    expect(breakage(texts(files), ["source", "copy"], "source", plain.replace("stages:\n", "stages:\n  - name: triage\n    prompt: t\n"))).toEqual([
+      { pipeline: "copy", problem: "Pipeline copy Phase Planning starts at plan, but the first Phase must start at the first Stage, triage" },
+    ]);
+    expect(breakage(texts(files), ["source", "copy"], "source", plain.replace("name: review", "name: check"))).toEqual([
+      { pipeline: "copy", problem: "Pipeline copy Phase Ship: from review is not a Stage of this Pipeline" },
+    ]);
   });
 });

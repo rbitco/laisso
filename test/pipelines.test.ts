@@ -435,6 +435,21 @@ describe("Version drift and read-only Versions", () => {
   });
 });
 
+// Phases (LASSO-281): the editor's and the Version view's Pipeline data carry them, and leave them out when there are none.
+describe("Pipeline views and Phases", () => {
+  it("carry phases when the Pipeline has them, through a field patch and into its Version", async () => {
+    const PHASED = WORK + "\nphases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: notes\n";
+    const laisso = await laissoWith({ work: PHASED, plain: WORK });
+    expect("phases" in (await laisso.api<PipelineFile>("/api/pipelines/plain")).pipeline!).toBe(false);
+    const phases = [{ name: "Build", from: "implement" }, { name: "Write-up", from: "notes" }];
+    expect((await laisso.api<PipelineFile>("/api/pipelines/work")).pipeline!.phases).toEqual(phases);
+    await laisso.api("/api/pipelines/work", { method: "PATCH", body: json({ stages: { implement: { prompt: "Do it again." } } }) });
+    expect(await pipelineText(laisso, "work")).toContain("phases:\n  - name: Build\n    from: implement\n");
+    await intake(laisso, "A");
+    expect((await laisso.api<PipelineVersionView>("/api/pipelines/work/versions/1")).pipeline.phases).toEqual(phases);
+  });
+});
+
 describe("config.yaml", () => {
   it("reads the file and patches every editable key in place, keeping comments", async () => {
     const laisso = await laissoWith();

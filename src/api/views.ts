@@ -2,6 +2,7 @@ import { overrideFor, shortId, ticketLabel, type TicketRow } from "../store/tick
 import { checkOf, latestVisit, type ArrivedBy, type ArtifactCheck, type ChosenBy, type VisitRow } from "../store/visits.ts";
 import { runnerOf, type SessionProfile, type SessionRow } from "../store/sessions.ts";
 import { type Pipeline, type Routes, type RunnerName, type RunnerStage, type Stage } from "../pipeline/load.ts";
+import { phaseLayout, type Phase } from "../pipeline/phases.ts";
 import type { PipelineSource } from "../pipeline/files.ts";
 import { rowsOf } from "../pipeline/rewrite.ts";
 import type { Drift, VersionRow } from "../store/versions.ts";
@@ -67,6 +68,8 @@ export interface StageView {
   repeat: boolean;
   /** The profile a human set for this Stage of the Ticket, or null when the Pipeline's choice stands; the Ledger stars it. */
   override: string | null;
+  /** The Phase it belongs to; absent when the Ticket's Version has no Phases. */
+  phase?: string;
 }
 
 /** What one Runner Stage of a Ticket runs under now, for the Ticket page's profile buttons. */
@@ -106,6 +109,8 @@ export interface TicketView {
   /** The Version of the Pipeline the Ticket runs (ADR 0009); null for a Ticket from before Versions that could not be pinned. */
   pipelineVersion: number | null;
   stage: StageView;
+  /** The Phases of the Ticket's Version, in Stage order; absent when it has none. */
+  phases?: Phase[];
   state: TicketRow["state"];
   flag: { at: string; reason: string; detail: string | null } | null;
   /** The Ticket's linked PRs, in the order they were linked; empty when it has none. */
@@ -117,7 +122,7 @@ export interface TicketView {
   /** The four gauges as they stand, and the Ticket layer behind them. */
   budget: BudgetView;
   /** Every Stage of the Pipeline, for the Metro track and diagram, with when a human skipped it; empty when the Pipeline does not load. */
-  stages: Array<Pick<StageView, "name" | "kind" | "label" | "human"> & { skippedAt: string | null; /** The Pipeline a copied Stage came from, as the Ticket's Version recorded it; absent for an own Stage. */ source?: string }>;
+  stages: Array<Pick<StageView, "name" | "kind" | "label" | "human" | "phase"> & { skippedAt: string | null; /** The Pipeline a copied Stage came from, as the Ticket's Version recorded it; absent for an own Stage. */ source?: string }>;
   /** How the current Stage's check Action artifact last came out (ADR 0014), or null when it has none or has not run. */
   check: ArtifactCheck | null;
   /** The current Visit: which arrival at its Stage it is and how it began, for the Ledger's "×3 ↩"; null before Visits. */
@@ -422,6 +427,8 @@ export interface PipelineView {
   profile: string | null;
   budget: { spend?: number };
   stages: StageFields[];
+  /** Its Phases in Stage order; absent when it has none. */
+  phases?: Phase[];
 }
 
 export type StageFields =
@@ -559,7 +566,7 @@ export function pipelineVersionView(row: VersionRow, pipeline: Pipeline, deleted
 }
 
 function pipelineFields(pipeline: Pipeline): PipelineView {
-  return { profile: pipeline.profile, budget: pipeline.budget, stages: pipeline.stages.map(stageFields) };
+  return { profile: pipeline.profile, budget: pipeline.budget, stages: pipeline.stages.map(stageFields), ...(pipeline.phases ? { phases: pipeline.phases } : {}) };
 }
 
 /** A Stage as the editor shows it; a profile it inherits is null, so the form can say so. */
@@ -601,6 +608,8 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
   // Flagged while Gated (LASSO-265): the only ways out are clearing the Flag, which leaves the Ticket Gated, and Abandon.
   const gatedTriggers = () => [...(ticket.flagged_at ? [{ action: "retry" as const, label: "Clear Flag" }] : []), ...ticketTriggers(ticket, null, rows, resume)];
   const triggers = gated ? gatedTriggers() : ticketTriggers(ticket, stage, rows, resume, takenOver, draft, start);
+  const phaseOf = phaseNames(pipeline);
+  const inPhase = (i: number) => (phaseOf?.[i] !== undefined ? { phase: phaseOf[i] } : {});
   return {
     id: ticket.id,
     shortId: shortId(ticket.id),
@@ -625,7 +634,9 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
       total: pipeline?.stages.length ?? 0,
       repeat: stage?.kind === "runner" && stage.repeat === "feedback",
       override: stage?.kind === "runner" ? overrideFor(ticket, stage.name) : null,
+      ...inPhase(index),
     },
+    ...(pipeline?.phases ? { phases: pipeline.phases } : {}),
     state: ticket.state,
     flag: ticket.flagged_at ? { at: ticket.flagged_at, reason: ticket.flag_reason ?? "", detail: ticket.flag_detail } : null,
     prs: links.map(prView),
@@ -633,7 +644,7 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
     queue,
     triggers,
     budget,
-    stages: (pipeline?.stages ?? []).map((s) => ({ name: s.name, kind: s.kind, label: stageLabel(s), human: s.kind === "runner" && s.human, skippedAt: latestVisit(visits, s.name)?.skipped_at ?? null, ...(s.from ? { source: s.from.pipeline } : {}) })),
+    stages: (pipeline?.stages ?? []).map((s, i) => ({ name: s.name, kind: s.kind, label: stageLabel(s), human: s.kind === "runner" && s.human, ...inPhase(i), skippedAt: latestVisit(visits, s.name)?.skipped_at ?? null, ...(s.from ? { source: s.from.pipeline } : {}) })),
     check: (stage?.kind === "runner" && stage.artifactWith) || stage?.kind === "wait" ? check : null,
     visit: currentVisit(visits),
     mirrorPending: ticket.mirror_pending !== null,
@@ -641,6 +652,12 @@ export function ticketView(ticket: TicketRow, ctx: ViewContext): TicketView {
     updatedAt: ticket.updated_at,
     url: `${ctx.baseUrl}/#${ticket.id}`,
   };
+}
+
+/** Each Stage's Phase name by Stage index; null when the Pipeline has no Phases. */
+function phaseNames(pipeline: Pipeline | null): string[] | null {
+  const layout = pipeline && phaseLayout({ stages: pipeline.stages, phases: pipeline.phases, index: -1, state: "active", display: "quiet" });
+  return layout ? layout.phaseOf.map((i) => layout.phases[i]!.name) : null;
 }
 
 /** The Prerequisites a Gated Ticket waits on at its Stage; none when it is not Gated. The rule is `Progress.gated`'s. */

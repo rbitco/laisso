@@ -6,9 +6,10 @@ import { count, duration, isPlainObject, mapping, money, text, type Fail } from 
 import { ACTION_NAME, PROFILE_NAME, type ActionConfig, type ProfileConfig } from "../server/config.ts";
 import { ARTIFACTS } from "./artifacts.ts";
 import { applyOverrides, rawStage, useRef, type Origin } from "./reuse.ts";
+import type { Phase } from "./phases.ts";
 
 export { ARTIFACTS };
-export type { Origin };
+export type { Origin, Phase };
 
 export const RUNNERS = ["claude", "codex", "pi"] as const;
 export type RunnerName = (typeof RUNNERS)[number];
@@ -104,6 +105,8 @@ export interface Pipeline {
   stages: Stage[];
   /** false keeps it as parts (LASSO-217): reusable and editable, but never offered at Intake. Left out when true, so Versions are unchanged. */
   intake?: false;
+  /** Its Phases in Stage order (CONTEXT.md: Phase), display only. Left out when it has none, so Versions are unchanged. */
+  phases?: Phase[];
 }
 
 export class PipelineError extends Error {}
@@ -308,7 +311,8 @@ export function loadPipeline(dir: string, name: string): Pipeline {
   return resolvePipeline(name, read);
 }
 
-const PIPELINE_FIELDS = new Set(["profile", "budget", "stages", "intake"]);
+const PIPELINE_FIELDS = new Set(["profile", "budget", "stages", "intake", "phases"]);
+const PHASE_FIELDS = new Set(["name", "from"]);
 const RUNNER_STAGE_FIELDS = new Set(["name", "prompt", "skills", "profile", "human", "advance", "artifact", "repeat", "budget", "routes", "agentRoutes"]);
 const ACTION_STAGE_FIELDS = new Set(["action", "name", "with", "routes"]);
 const WAIT_STAGE_FIELDS = new Set(["name", "wait", "routes", "budget", "advance"]);
@@ -412,7 +416,46 @@ function parseOwn(name: string, text: string, ctx: Resolving): { pipeline: Pipel
   if (doc.intake !== undefined && typeof doc.intake !== "boolean") throw new PipelineError(`${where}: intake must be true or false`);
   const pipeline: Pipeline = { name, profile, budget: { spend: budget.spend === undefined ? undefined : money(budget.spend, `${where}: budget.spend`, fail) }, stages };
   if (doc.intake === false) pipeline.intake = false;
+  const phases = parsePhases(doc.phases, stages, where);
+  if (phases) pipeline.phases = phases;
   return { pipeline, entries };
+}
+
+/**
+ * The phases: list, checked against the Stages after reuse is expanded (ADR 0016), so from: may name a copied
+ * Stage by its name here. Each Phase runs to the Stage before the next one's from:, so the list must start at the
+ * first Stage and go forward one Stage at least each time; null when the file has none.
+ */
+function parsePhases(value: unknown, stages: Stage[], where: string): Phase[] | null {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) throw new PipelineError(`${where}: phases must be a list, each with name and from`);
+  if (value.length === 0) return null;
+  const at = new Map(stages.map((s, i) => [s.name, i]));
+  const phases = value.map((entry, i): Phase => {
+    const label = `${where} phase ${i + 1}`;
+    if (!isPlainObject(entry)) throw new PipelineError(`${label} is not a mapping with name and from`);
+    for (const key of Object.keys(entry)) if (!PHASE_FIELDS.has(key)) throw new PipelineError(`${label}: ${key} is not a field of a Phase; it takes name and from`);
+    const name = typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!name) throw new PipelineError(`${label} needs a name`);
+    if (typeof entry.from !== "string" || !entry.from) throw new PipelineError(`${where} Phase ${name} needs from: <Stage>`);
+    if (!at.has(entry.from)) throw new PipelineError(`${where} Phase ${name}: from ${entry.from} is not a Stage of this Pipeline`);
+    return { name, from: entry.from };
+  });
+  const named = new Set<string>();
+  for (const p of phases) {
+    if (named.has(p.name)) throw new PipelineError(`${where} has two Phases named ${p.name}`);
+    named.add(p.name);
+  }
+  const first = phases[0]!;
+  if (first.from !== stages[0]!.name) throw new PipelineError(`${where} Phase ${first.name} starts at ${first.from}, but the first Phase must start at the first Stage, ${stages[0]!.name}`);
+  for (let i = 1; i < phases.length; i++) {
+    const prev = phases[i - 1]!;
+    const p = phases[i]!;
+    const same = phases.slice(0, i).find((q) => q.from === p.from);
+    if (same) throw new PipelineError(`${where}: Phases ${same.name} and ${p.name} both start at Stage ${p.from}`);
+    if (at.get(p.from)! < at.get(prev.from)!) throw new PipelineError(`${where} Phase ${p.name} starts at ${p.from}, before Phase ${prev.name} at ${prev.from}; list Phases in Stage order`);
+  }
+  return phases;
 }
 
 function parseStage(pipeline: string, entry: unknown, index: number, at?: string): Stage {
