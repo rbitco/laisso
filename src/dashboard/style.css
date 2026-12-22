@@ -813,7 +813,7 @@ textarea.raw.pr-lists-yaml { min-height: 200px; }
 .phase-boxes { display: grid; gap: 10px; margin-bottom: 8px; }
 .phase-box { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 10px 0; }
 .phase-box.folded { padding-bottom: 8px; }
-.phase-box .phase-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.phase-box .phase-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 0; padding: 0; border-bottom: 0; }
 .phase-box.folded .phase-head { margin-bottom: 0; }
 .phase-box .phase-head .phase-fold { width: 26px; padding: 0; }
 .phase-box .phase-head .phase-name { font-weight: 600; font-size: 14px; color: var(--ink); }
