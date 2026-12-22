@@ -60,4 +60,12 @@ describe("laisso doctor and Phases (LASSO-281)", () => {
     expect(code).toBe(1);
     expect(out).toContain("  work  does not load: Pipeline work Phase Build: from build is not a Stage of this Pipeline");
   });
+
+  it("reports a reuser whose Phase names a Stage its source no longer has, with the Phase error", async () => {
+    const reuser = "stages:\n  - include: source\nphases:\n  - name: Build\n    from: build\n";
+    const { code, out } = await run(laissoHome({ source: WORK, copy: reuser }), false);
+    expect(code).toBe(1);
+    expect(out).toContain("  copy    does not load: Pipeline copy Phase Build: from build is not a Stage of this Pipeline");
+    expect(out).toContain("  source  ok");
+  });
 });

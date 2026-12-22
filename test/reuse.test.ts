@@ -10,6 +10,7 @@ import { PipelineVersions } from "../src/store/versions.ts";
 import type { TicketRow } from "../src/store/tickets.ts";
 import { loadPipeline, resolveEntries, resolvePipeline, overlay, PipelineError, type ReadPipeline, type Stage } from "../src/pipeline/load.ts";
 import { breakage } from "../src/pipeline/impact.ts";
+import { phaseLayout } from "../src/pipeline/phases.ts";
 
 // The resolver seam (LASSO-214..216): Pipelines loaded by name from in-memory texts.
 export const texts =
@@ -428,5 +429,39 @@ describe("Phases of a reusing Pipeline", () => {
     expect(breakage(texts(files), ["source", "copy"], "source", plain.replace("name: review", "name: check"))).toEqual([
       { pipeline: "copy", problem: "Pipeline copy Phase Ship: from review is not a Stage of this Pipeline" },
     ]);
+    expect(breakage(texts(files), ["source", "copy"], "source", plain.replace("  - name: review\n    prompt: r\n", ""))).toEqual([
+      { pipeline: "copy", problem: "Pipeline copy Phase Ship: from review is not a Stage of this Pipeline" },
+    ]);
+  });
+
+  it("may start a Phase at an included Stage renamed through change:, by its new name only", () => {
+    const copy = (from: string) => `stages:\n  - include: source\n    change:\n      review:\n        name: check\nphases:\n  - name: Build\n    from: plan\n  - name: Ship\n    from: ${from}\n`;
+    const pipeline = resolvePipeline("copy", texts({ source: SOURCE, copy: copy("check") }));
+    expect(pipeline.stages.map((s) => s.name)).toEqual(["plan", "implement", "check"]);
+    expect(pipeline.phases).toEqual([{ name: "Build", from: "plan" }, { name: "Ship", from: "check" }]);
+    expect(() => resolvePipeline("copy", texts({ source: SOURCE, copy: copy("review") }))).toThrow(new PipelineError("Pipeline copy Phase Ship: from review is not a Stage of this Pipeline"));
+  });
+
+  it("puts a Stage the source adds inside an included run into the Phase it lands in, breaking nothing", () => {
+    const plain = SOURCE.slice(0, SOURCE.indexOf("phases:"));
+    const files = { source: plain, copy: "stages:\n  - include: source\nphases:\n  - name: Planning\n    from: plan\n  - name: Ship\n    from: review\n" };
+    const added = plain.replace("  - name: review\n", "  - name: test\n    prompt: t\n  - name: review\n");
+    expect(breakage(texts(files), ["source", "copy"], "source", added)).toEqual([]);
+    const pipeline = resolvePipeline("copy", overlay(texts(files), "source", added));
+    const layout = phaseLayout({ stages: pipeline.stages, phases: pipeline.phases, index: 0, state: "active", display: "running" })!;
+    expect(pipeline.stages.map((s, i) => [s.name, layout.phases[layout.phaseOf[i]!]!.name])).toEqual([
+      ["plan", "Planning"],
+      ["implement", "Planning"],
+      ["test", "Planning"],
+      ["review", "Ship"],
+    ]);
+  });
+
+  it("checks a parts Pipeline's Phases like any other's, and lets a reuser of it declare its own", () => {
+    const parts = "intake: false\nstages:\n  - name: plan\n    prompt: p\n  - name: review\n    prompt: r\nphases:\n  - name: Plan\n    from: plan\n  - name: Check\n    from: ";
+    expect(resolvePipeline("parts", texts({ parts: parts + "review\n" }))).toMatchObject({ intake: false, phases: [{ name: "Plan" }, { name: "Check", from: "review" }] });
+    expect(() => resolvePipeline("parts", texts({ parts: parts + "plan\n" }))).toThrow(new PipelineError("Pipeline parts: Phases Plan and Check both start at Stage plan"));
+    const user = resolvePipeline("work", texts({ parts: parts + "review\n", work: "stages:\n  - include: parts\nphases:\n  - name: All\n    from: plan\n" }));
+    expect(user.phases).toEqual([{ name: "All", from: "plan" }]);
   });
 });

@@ -679,6 +679,45 @@ describe("a save or delete that breaks a reusing Pipeline (LASSO-219)", () => {
   });
 });
 
+// Phases and reuse (LASSO-282): a source edit that breaks a reuser's Phases is ordinary reuse breakage, refused until
+// confirmed, while a Ticket already on the reuser keeps its frozen Version and its Phases.
+describe("a source save that breaks a reuser's Phases", () => {
+  const BUG_FIX = "stages:\n  - include: work\nphases:\n  - name: Build\n    from: implement\n  - name: Write-up\n    from: notes\n";
+  const refusal = async (laisso: Laisso, text: string) => {
+    const res = await laisso.api<Response>("/api/pipelines/work", { method: "PUT", body: json({ text }), raw: true });
+    return { status: res.status, body: (await res.json()) as { error: string; breaks?: Array<{ pipeline: string; problem: string }> } };
+  };
+
+  it("lists the reuser with its Phase error and asks first, and leaves its live Ticket's Version alone", async () => {
+    const laisso = await laissoWith({ work: WORK, "bug-fix": BUG_FIX });
+    const ticket = await laisso.api<IntakeResult>("/api/tickets", { method: "POST", body: json({ input: "Fix it", repo: "app", pipeline: "bug-fix" }) });
+    const phases = [{ name: "Build", from: "implement" }, { name: "Write-up", from: "notes" }];
+    expect(ticket).toMatchObject({ pipelineVersion: 1, phases });
+
+    const front = WORK.replace("stages:\n", "stages:\n  - name: triage\n    prompt: Triage.\n\n");
+    const renamed = WORK.replace("name: notes", "name: write-up");
+    const removed = WORK.slice(0, WORK.indexOf("\n  - name: notes") + 1);
+    const cases: Array<[string, string]> = [
+      [front, "Pipeline bug-fix Phase Build starts at implement, but the first Phase must start at the first Stage, triage"],
+      [renamed, "Pipeline bug-fix Phase Write-up: from notes is not a Stage of this Pipeline"],
+      [removed, "Pipeline bug-fix Phase Write-up: from notes is not a Stage of this Pipeline"],
+    ];
+    for (const [text, problem] of cases) {
+      const r = await refusal(laisso, text);
+      expect(r.status).toBe(409);
+      expect(r.body.breaks).toEqual([{ pipeline: "bug-fix", problem }]);
+    }
+    expect(await pipelineText(laisso, "work")).toBe(WORK);
+
+    await laisso.api("/api/pipelines/work?confirm=1", { method: "PUT", body: json({ text: renamed }) });
+    expect((await laisso.api<PipelineFile>("/api/pipelines/bug-fix")).problem).toBe("Pipeline bug-fix Phase Write-up: from notes is not a Stage of this Pipeline");
+    const kept = await detailOf(laisso, ticket.id);
+    expect(kept).toMatchObject({ pipelineVersion: 1, phases, stage: { name: "implement", phase: "Build" } });
+    expect(kept.stages.map((s) => [s.name, s.phase])).toEqual([["implement", "Build"], ["notes", "Write-up"]]);
+    expect((await laisso.api<PipelineVersionView>("/api/pipelines/bug-fix/versions/1")).pipeline.phases).toEqual(phases);
+  });
+});
+
 describe("a reusing Pipeline through the API (LASSO-222)", () => {
   it("lists its rows with origins and skipped ones, and a field patch writes the entries", async () => {
     const BUG_FIX = "stages:\n  - include: work\n    skip: [ notes ]\n  # triage first\n  - name: triage\n    prompt: Triage.\n";
