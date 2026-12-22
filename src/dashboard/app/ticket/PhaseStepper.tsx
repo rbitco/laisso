@@ -134,7 +134,9 @@ function statusText(t: TicketDetail, p: PhaseSpan): { text: string; colour: stri
 
 /**
  * The row of Phase tabs over the Metro: each with its name, status, progress bar and "n of m Stages". The current
- * Phase's tab carries the Ticket's live state and a dot; while another is shown, a Back link returns to it.
+ * Phase's tab carries the Ticket's live state and a dot; while another is shown, a Back link returns to it. In a narrow
+ * window the other tabs shrink rather than scroll (LASSO-286): style.css drops their count line, then leaves only the
+ * name and a status dot, whose label and the tab's title keep the status readable.
  */
 export function PhaseStepper({ ticket: t, choice }: { ticket: TicketDetail; choice: PhaseChoice }) {
   const { layout, chosen, current, choose } = choice;
@@ -153,9 +155,11 @@ export function PhaseStepper({ ticket: t, choice }: { ticket: TicketDetail; choi
               aria-selected={i === chosen}
               data-phase={p.name}
               data-status={p.status}
+              title={`${p.name}: ${status.text}, ${p.done} of ${p.count} Stages`}
               onClick={() => choose(i)}
             >
               <span className="phase-head">
+                <span className="phase-dot" data-role="phase-dot" role="img" aria-label={status.text} style={{ "--dot": status.colour } as CSSProperties} />
                 <strong>{p.name}</strong>
                 <span className="phase-status" data-role="phase-status" style={{ color: status.colour }}>
                   {(p.status === "current" ? "● " : "") + status.text}

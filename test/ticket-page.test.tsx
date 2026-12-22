@@ -1482,6 +1482,36 @@ describe("the Phase stepper (LASSO-284)", () => {
     expect(stations()).toEqual(["grill", "spec", "plan"]);
   });
 
+  // jsdom lays nothing out, so how far tabs shrink at a width (style.css's container queries) is checked by eye; these
+  // check what the shrinking relies on: every tab drawn, the chosen and current ones marked, and a dot carrying status.
+  it("keeps every tab drawn and clickable with many Phases, the chosen and current ones marked to keep full size (LASSO-286)", async () => {
+    const names = ["grill", "spec", "plan", "implement", "unit-tests", "open-pr", "ci", "review", "merge", "deploy"];
+    const many = names.map((name) => ({ name: name.toUpperCase(), from: name }));
+    const stages: TicketDetail["stages"] = names.map((name) => ({ name, kind: "runner", label: name, human: false, skippedAt: null }));
+    fakeLaisso([phased("A", { phases: many, stages, stage: { ...phased("A").stage, total: names.length } })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(tabs().map((b) => b.dataset.phase)).toEqual(names.map((n) => n.toUpperCase()));
+    expect(tab("IMPLEMENT").className).toBe("phase-tab on current");
+    await user.click(tab("DEPLOY"));
+    expect(tab("DEPLOY").className).toBe("phase-tab on");
+    expect(tab("IMPLEMENT").className).toBe("phase-tab current");
+    expect(tabs().filter((b) => b.className === "phase-tab")).toHaveLength(names.length - 2);
+    expect(stations()).toEqual(["deploy"]);
+  });
+
+  it("gives each tab a status dot labelled with its status, and a title naming the Phase, status and progress (LASSO-286)", async () => {
+    fakeLaisso([phased("A", { display: { state: "flagged", label: "Flagged", why: "out of attempts" }, flag: { at: T0, reason: "attempts", detail: null } })]);
+    await showPage("A");
+    const dot = (phase: string) => tab(phase).querySelector<HTMLElement>('[data-role="phase-dot"]')!;
+    expect(["Planning", "Build", "Ship"].map((p) => dot(p).getAttribute("aria-label"))).toEqual(["done", "Flagged", "visited"]);
+    expect(dot("Build").getAttribute("role")).toBe("img");
+    expect(dot("Build").style.getPropertyValue("--dot")).toBe("var(--crit)");
+    expect(dot("Planning").style.getPropertyValue("--dot")).toBe("var(--good)");
+    expect(within(tab("Build")).getByRole("img", { name: "Flagged" })).toBe(dot("Build"));
+    expect(tabs().map((b) => b.title)).toEqual(["Planning: done, 3 of 3 Stages", "Build: Flagged, 0 of 2 Stages", "Ship: visited, 0 of 2 Stages"]);
+  });
+
   it("shows today's Metro with no tabs when the Pipeline has no Phases", async () => {
     fakeLaisso([ticket("A")]);
     await showPage("A");
