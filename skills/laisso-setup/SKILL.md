@@ -127,9 +127,8 @@ Planning, Build and Ship. Offer to add `phases:` as
 [pipelines.md](../laisso/pipelines.md#phases) says. For a shorter
 Pipeline, don't bring Phases up.
 
-**Done when** the Pipeline is written and checked line by line against
-[pipelines.md](../laisso/pipelines.md), since `laisso doctor` doesn't parse
-Pipelines.
+**Done when** the Pipeline is written and `laisso doctor` lists it as
+loading. Doctor's Pipelines section names the problem when one doesn't.
 
 ### 4. Tracker Actions
 
