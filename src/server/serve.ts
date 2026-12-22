@@ -38,6 +38,9 @@ import { Teardown } from "../session/teardown.ts";
 import { PipelineVersions } from "../store/versions.ts";
 import { Tick } from "./tick.ts";
 import { Changes } from "./changes.ts";
+import { EventStream } from "../events/stream.ts";
+import { eventOf } from "../events/event.ts";
+import type { Fact } from "../store/facts.ts";
 import { createApp } from "../api/app.ts";
 import { Dashboard, DashboardMissing } from "../dashboard/page.ts";
 import { findPackageRoot } from "../package-root.ts";
@@ -110,7 +113,19 @@ export async function serve(opts: ServeOptions): Promise<number> {
   // Every write that the dashboard shows announces itself here; /api/events relays it (no polling).
   const changes = new Changes();
   const ticketChanged = (ticket: string) => changes.emit({ kind: "ticket", ticket });
-  const tickets = new Tickets(store.db, ticketChanged);
+  // What happens to Tickets is announced as Events to whoever listens (`laisso events`); nothing is kept.
+  const events = new EventStream();
+  const eventContext = { baseUrl: `http://localhost:${config.port}` };
+  const happened = (fact: Fact) => {
+    try {
+      const event = eventOf(fact, eventContext, (id) => tickets.get(id));
+      if (event) events.announce(event);
+    } catch (error) {
+      // An Event that cannot be told must never fail the write it belongs to.
+      log.warn("event.failed", { kind: fact.kind, error: error instanceof Error ? error.message : String(error) });
+    }
+  };
+  const tickets = new Tickets(store.db, ticketChanged, happened);
   const versions = new PipelineVersions(store.db);
   const migratedVersions = migrateVersions(store.db, home.pipelinesDir);
   // A pinned Version may name a Runner no Pipeline file does any more; config.yaml gets its profile too.
@@ -120,7 +135,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
   }
   if (migrated.config || migrated.pipelines.length || migratedVersions.versions) log.info("migrated", { config: migrated.config, pipelines: migrated.pipelines.join(",") || null, versions: migratedVersions.versions });
   versions.pinUnpinned(tickets, home.pipelinesDir);
-  const sessions = new Sessions(store.db, ticketChanged);
+  const sessions = new Sessions(store.db, ticketChanged, happened);
   const visits = new Visits(store.db, ticketChanged);
   const feedback = new Feedback(store.db, ticketChanged);
   // Each repo's GitHub owner/name, read from its checkout's origin. The read is async and PrLinks asks synchronously,
@@ -230,7 +245,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     }
   };
   const versionCheck = new VersionCheck({ running: pkg.version, onDisk, latest: npmLatest, log, changed: () => changes.emit({ kind: "version" }) });
-  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prerequisites, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, prLists, dashboard, retarget, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
+  const app = createApp({ config, home, tick, tickets, versions, sessions, visits, upgrades, upgrade, feedback, links, prerequisites, prs, githubOf, runs, progress, terminal, exits, overrides, budgets, queue, changes, events, prLists, dashboard, retarget, version: pkg.version, missingTools, versionNotice: () => versionCheck.current() });
 
   if (defaults.wroteConfig) log.info("config.written", { file: home.configFile });
   for (const name of defaults.wrotePipelines) log.info("pipeline.written", { name });
@@ -280,6 +295,7 @@ export async function serve(opts: ServeOptions): Promise<number> {
     versionCheck.stop();
     // Open event streams would keep server.close waiting; ending them lets it finish.
     changes.close();
+    events.close();
     const finished = new Promise<void>((done) => server.close(() => done()));
     // The ended streams leave keep-alive sockets behind once their last bytes are out; drop them then.
     setTimeout(() => (server as { closeIdleConnections?: () => void }).closeIdleConnections?.(), 50).unref();

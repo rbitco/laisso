@@ -90,6 +90,7 @@ The full glossary is [CONTEXT.md](CONTEXT.md).
 | `laisso status [ticket]`             | print the Ledger, or one Ticket's detail                  |
 | `laisso check [ticket]`              | run a tick now and print what changed                     |
 | `laisso pr link \| unlink \| list`   | manage the PRs linked to a Ticket                         |
+| `laisso events [--ticket <t>] [--kind <k>] [--stage <s>]` | print each Event as one JSON line, live, for scripts to react to (experimental; [guide](docs/guide/events.md)) |
 | `laisso doctor`                      | list the tools Laisso needs and whether each is ready     |
 | `laisso skill install`               | install the Laisso skills for Claude Code and Codex       |
 
@@ -116,6 +117,7 @@ main; `npm i -g laisso@latest` goes back to the last release.
 - [Budgets, Flags and concurrency](docs/guide/budgets.md)
 - [The Review loop](docs/guide/review-loop.md)
 - [Shutdown, restart and end of life](docs/guide/lifecycle.md)
+- [Events: watching Laisso from a script](docs/guide/events.md)
 
 Field references for `config.yaml`, Pipelines and profiles are in
 [skills/laisso](skills/laisso/SKILL.md), with worked examples for GitHub
