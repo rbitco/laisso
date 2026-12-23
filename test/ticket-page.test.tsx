@@ -1273,3 +1273,250 @@ describe("a Stage's profile on the Ticket", () => {
     await waitFor(() => expect(detailReads(laisso, "A")).toBe(2));
   });
 });
+
+describe("the Phase stepper (LASSO-284)", () => {
+  const PHASES = [
+    { name: "Planning", from: "grill" },
+    { name: "Build", from: "implement" },
+    { name: "Ship", from: "open-pr" },
+  ];
+  const NAMES: Array<[string, string]> = [["grill", "Planning"], ["spec", "Planning"], ["plan", "Planning"], ["implement", "Build"], ["unit-tests", "Build"], ["open-pr", "Ship"], ["ci", "Ship"]];
+  const STAGES: TicketDetail["stages"] = NAMES.map(([name, phase]) => ({ name, kind: name === "ci" ? "wait" : "runner", label: name, human: false, phase, skippedAt: null }));
+  /** A seven-Stage Ticket in three Phases, at implement (Build), which a ci Route once sent back from Ship. */
+  const phased = (id: string, over: Partial<TicketDetail> = {}) =>
+    ticket(id, {
+      phases: PHASES,
+      stages: STAGES,
+      stage: { name: "implement", kind: "runner", label: "implement", human: false, index: 3, total: 7, repeat: false, override: null, phase: "Build" },
+      display: { state: "running", label: "Running", why: "implement is running" },
+      // Only each Visit's Stage matters to the stepper.
+      visits: ["grill", "spec", "plan", "implement", "unit-tests", "open-pr", "ci", "implement"].map((stage, i) => ({ id: i + 1, stage }) as TicketDetail["visits"][number]),
+      sessions: [
+        session({ ticket: id, id: "S3", stage: "implement", outcome: "failed" }),
+        session({ ticket: id, id: "S2", stage: "implement", outcome: "failed" }),
+        session({ ticket: id, id: "S1", stage: "plan" }),
+      ],
+      ...over,
+    });
+  const tab = (phase: string) => document.querySelector<HTMLButtonElement>(`[data-role="phases"] [data-phase="${phase}"]`)!;
+  const tabs = () => [...document.querySelectorAll<HTMLButtonElement>('[data-role="phases"] [role="tab"]')];
+  const stations = () => [...document.querySelectorAll<SVGGElement>('[data-role="flow"] svg [data-stage]')].map((g) => g.dataset.stage);
+  const status = (phase: string) => tab(phase).querySelector('[data-role="phase-status"]')!.textContent;
+  const back = () => document.querySelector<HTMLButtonElement>('[data-role="phase-back"]');
+  const arcKeys = () => [...document.querySelectorAll<SVGGElement>('[data-role="flow"] [data-arc]')].map((g) => g.dataset.arc);
+
+  it("shows one tab per Phase with its status, progress bar and n of m Stages, opening on the Ticket's current Phase", async () => {
+    fakeLaisso([phased("A")]);
+    await showPage("A");
+    expect(tabs().map((b) => b.dataset.phase)).toEqual(["Planning", "Build", "Ship"]);
+    expect(tabs().map((b) => b.textContent)).toEqual(["Planningdone3 of 3 Stages", "Build● running0 of 2 Stages", "Shipvisited0 of 2 Stages"]);
+    expect(tab("Planning").querySelector<HTMLElement>(".phase-bar > span")!.style.width).toBe("100%");
+    expect(tab("Build").querySelector<HTMLElement>(".phase-bar > span")!.style.width).toBe("0%");
+    expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(back()).toBeNull();
+  });
+
+  it("says not yet for a Phase never reached, and needs you for a Ticket holding", async () => {
+    fakeLaisso([phased("A", { visits: [], display: { state: "holding", label: "Holding", why: "waiting for you" } })]);
+    await showPage("A");
+    expect(status("Build")).toBe("● needs you");
+    expect(status("Ship")).toBe("not yet");
+  });
+
+  it("keeps Flagged on the current Phase's tab while another Phase is shown", async () => {
+    fakeLaisso([phased("A", { display: { state: "flagged", label: "Flagged", why: "out of attempts" }, flag: { at: T0, reason: "attempts", detail: null } })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Ship"));
+    expect(tab("Ship").getAttribute("aria-selected")).toBe("true");
+    expect(status("Build")).toBe("● Flagged");
+    expect(tab("Build").querySelector<HTMLElement>('[data-role="phase-status"]')!.style.color).toBe("var(--crit)");
+  });
+
+  it("switches Phase on a tab click and offers Back to the current Phase while another is shown", async () => {
+    fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(stations()).toEqual(["implement", "unit-tests"]);
+    await user.click(tab("Planning"));
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+    expect(back()!.textContent).toBe("Back to Build");
+    expect(document.querySelector('[data-role="phases"] .phase-back')!.textContent).toContain("You're looking at Planning. The Ticket is in Build.");
+    await user.click(tab("Ship"));
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    await user.click(back()!);
+    expect(stations()).toEqual(["implement", "unit-tests"]);
+    expect(tab("Build").getAttribute("aria-selected")).toBe("true");
+    expect(back()).toBeNull();
+  });
+
+  it("draws the chosen Phase's Metro as today: done and current stations, orbits, arcs inside it, upgrade tags and the legend", async () => {
+    const route = (key: string, from: string, to: string): RouteArcView => ({ key, kind: "route", from, to, route: key, budget: { used: 1, limit: 3 }, spent: false, records: [] });
+    const upgrade: UpgradeView = { key: "upgrade:2", at: T0, from: 1, to: 2, stage: "unit-tests", landed: false, dropped: null, earlier: [] };
+    fakeLaisso([phased("A", { arcs: [route("retest", "unit-tests", "implement"), route("ci-failed", "ci", "implement")], upgrades: [upgrade] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    const node = (stage: string) => document.querySelector<SVGGElement>(`[data-role="flow"] [data-stage="${stage}"]`)!;
+    expect(node("implement").getAttribute("class")).toBe("node current");
+    expect(node("unit-tests").getAttribute("class")).toBe("node ahead");
+    // implement has had two attempts: its small orbit counts them.
+    expect(node("implement").querySelector(".orbit.attempts")).toBeTruthy();
+    // The Route inside Build is drawn; the one from Ship isn't, yet.
+    expect(arcKeys()).toEqual(["retest", "upgrade:2"]);
+    expect(document.querySelector('[data-role="flow"] .legend')).toBeTruthy();
+    await user.click(tab("Planning"));
+    expect(["grill", "spec", "plan"].map((s) => node(s).getAttribute("class"))).toEqual(["node done", "node done", "node done"]);
+    expect(arcKeys()).toEqual([]);
+    await user.click(tab("Ship"));
+    expect(node("open-pr").getAttribute("class")).toBe("node ahead");
+  });
+
+  it("filters Sessions to a station clicked in the chosen Phase", async () => {
+    fakeLaisso([phased("A")]);
+    await showRouted("#A");
+    const user = userEvent.setup();
+    const timeline = () => document.querySelector<HTMLElement>('[data-role="timeline"]')!;
+    await user.click(tab("Planning"));
+    await user.click(document.querySelector('[data-role="flow"] [data-stage="plan"]')!);
+    await waitFor(() => expect(within(timeline()).getByRole("heading").textContent).toBe("Sessions · plan"));
+    expect(location.hash).toBe("#A/stages/plan");
+    expect(tab("Planning").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("sends the Ticket to a Stage in another Phase from Send here on its station", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Ship"));
+    await user.hover(document.querySelector('[data-role="flow"] [data-stage="open-pr"]')!);
+    await user.click(document.querySelector<HTMLButtonElement>('[data-role="send-here"]')!);
+    await user.click(within(screen.getByRole("dialog", { name: "Send to open-pr" })).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(laisso.sent).toEqual([{ method: "POST", route: "/api/tickets/A/send", body: { stage: "open-pr" } }]));
+  });
+
+  const route = (key: string, from: string, to: string, used = 1): RouteArcView => ({ key, kind: "route", from, to, route: key, budget: { used, limit: 3 }, spent: false, records: [] });
+  const send = (from: string, to: string): RouteArcView => ({ key: `send:${from}:${to}`, kind: "send", from, to, route: null, budget: null, spent: false, records: [] });
+  const chips = (side: "arriving" | "leaving") => [...document.querySelectorAll<HTMLButtonElement>(`[data-role="phase-${side}"] .phase-chip`)].map((b) => b.textContent);
+  const chip = (key: string) => document.querySelector<HTMLButtonElement>(`[data-role="flow"] [data-chip="${key}"]`)!;
+  /** The Ticket moved on to `stage` (by index), as Laisso announces it. */
+  const moveTo = (laisso: ReturnType<typeof fakeLaisso>, index: number) => {
+    const [name, phase] = NAMES[index]!;
+    laisso.state.tickets.A = { ...laisso.state.tickets.A!, stage: { ...laisso.state.tickets.A!.stage, name, label: name, index, phase } };
+    act(() => void events().dispatchEvent(new MessageEvent("ticket", { data: JSON.stringify({ ticket: "A" }) })));
+  };
+
+  it("shows Routes and sends crossing Phases as chips at the Metro's edges, arriving on the left and leaving on the right (LASSO-285)", async () => {
+    fakeLaisso([phased("A", { arcs: [route("ci-failed", "ci", "implement"), send("implement", "plan"), route("retest", "unit-tests", "implement", 2)] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(chips("arriving")).toEqual(["↩ from Ship · ci (ci-failed 1/3)"]);
+    expect(chips("leaving")).toEqual(["↪ to Planning · plan (sent by you)"]);
+    // The Route inside Build is an arc, not a chip.
+    expect(arcKeys()).toEqual(["retest"]);
+    expect(chip("send:implement:plan").className).toBe("phase-chip send");
+    await user.click(tab("Ship"));
+    expect(chips("arriving")).toEqual([]);
+    expect(document.querySelector('[data-role="phase-arriving"]')).toBeNull();
+    expect(chips("leaving")).toEqual(["↪ to Build · implement (ci-failed 1/3)"]);
+    await user.click(tab("Planning"));
+    expect(chips("arriving")).toEqual(["↩ from Build · implement (sent by you)"]);
+    expect(chips("leaving")).toEqual([]);
+  });
+
+  it("opens a cross-Phase chip's Route records on a click, as an arc does, and closes them on a second (LASSO-285)", async () => {
+    const record: RouteRecordView = { visit: 7, number: 2, to: "implement", at: T0, chosenBy: "check", route: "ci-failed", budget: { used: 1, limit: 3 }, text: null, replaces: false, note: "CI failed" };
+    fakeLaisso([phased("A", { arcs: [{ ...route("ci-failed", "ci", "implement"), records: [record] }] })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    const records = () => document.querySelector<HTMLElement>('[data-role="route-records"]');
+    expect(records()).toBeNull();
+    await user.click(chip("ci-failed"));
+    expect(within(records()!).getByRole("heading").textContent).toBe("Route ci-failed · ci → implement");
+    expect(within(records()!).getByText("Note: CI failed")).toBeTruthy();
+    expect(chip("ci-failed").getAttribute("aria-pressed")).toBe("true");
+    expect(chip("ci-failed").classList.contains("sel")).toBe(true);
+    await user.click(chip("ci-failed"));
+    expect(records()).toBeNull();
+  });
+
+  it("follows the Ticket into its next Phase while its Phase is shown (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    moveTo(laisso, 5);
+    await waitFor(() => expect(tab("Ship").getAttribute("aria-selected")).toBe("true"));
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    expect(back()).toBeNull();
+  });
+
+  it("follows the Ticket when its Phase was chosen by a tab click (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Planning"));
+    await user.click(tab("Build"));
+    moveTo(laisso, 5);
+    await waitFor(() => expect(tab("Ship").getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("stays on another Phase when the Ticket moves, and the Back link names its new Phase (LASSO-285)", async () => {
+    const laisso = fakeLaisso([phased("A")]);
+    await showPage("A");
+    const user = userEvent.setup();
+    await user.click(tab("Planning"));
+    expect(back()!.textContent).toBe("Back to Build");
+    moveTo(laisso, 5);
+    await waitFor(() => expect(back()!.textContent).toBe("Back to Ship"));
+    expect(tab("Planning").getAttribute("aria-selected")).toBe("true");
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+    expect(tab("Ship").classList.contains("current")).toBe(true);
+  });
+
+  it("opens the Phase of the Stage a Stage link names, on load and when the link changes (LASSO-285)", async () => {
+    fakeLaisso([phased("A")]);
+    await showRouted("#A/stages/ci");
+    expect(tab("Ship").getAttribute("aria-selected")).toBe("true");
+    expect(stations()).toEqual(["open-pr", "ci"]);
+    expect(back()!.textContent).toBe("Back to Build");
+    act(() => void (location.hash = "#A/stages/plan"));
+    await waitFor(() => expect(tab("Planning").getAttribute("aria-selected")).toBe("true"));
+    expect(stations()).toEqual(["grill", "spec", "plan"]);
+  });
+
+  // jsdom lays nothing out, so how far tabs shrink at a width (style.css's container queries) is checked by eye; these
+  // check what the shrinking relies on: every tab drawn, the chosen and current ones marked, and a dot carrying status.
+  it("keeps every tab drawn and clickable with many Phases, the chosen and current ones marked to keep full size (LASSO-286)", async () => {
+    const names = ["grill", "spec", "plan", "implement", "unit-tests", "open-pr", "ci", "review", "merge", "deploy"];
+    const many = names.map((name) => ({ name: name.toUpperCase(), from: name }));
+    const stages: TicketDetail["stages"] = names.map((name) => ({ name, kind: "runner", label: name, human: false, skippedAt: null }));
+    fakeLaisso([phased("A", { phases: many, stages, stage: { ...phased("A").stage, total: names.length } })]);
+    await showPage("A");
+    const user = userEvent.setup();
+    expect(tabs().map((b) => b.dataset.phase)).toEqual(names.map((n) => n.toUpperCase()));
+    expect(tab("IMPLEMENT").className).toBe("phase-tab on current");
+    await user.click(tab("DEPLOY"));
+    expect(tab("DEPLOY").className).toBe("phase-tab on");
+    expect(tab("IMPLEMENT").className).toBe("phase-tab current");
+    expect(tabs().filter((b) => b.className === "phase-tab")).toHaveLength(names.length - 2);
+    expect(stations()).toEqual(["deploy"]);
+  });
+
+  it("gives each tab a status dot labelled with its status, and a title naming the Phase, status and progress (LASSO-286)", async () => {
+    fakeLaisso([phased("A", { display: { state: "flagged", label: "Flagged", why: "out of attempts" }, flag: { at: T0, reason: "attempts", detail: null } })]);
+    await showPage("A");
+    const dot = (phase: string) => tab(phase).querySelector<HTMLElement>('[data-role="phase-dot"]')!;
+    expect(["Planning", "Build", "Ship"].map((p) => dot(p).getAttribute("aria-label"))).toEqual(["done", "Flagged", "visited"]);
+    expect(dot("Build").getAttribute("role")).toBe("img");
+    expect(dot("Build").style.getPropertyValue("--dot")).toBe("var(--crit)");
+    expect(dot("Planning").style.getPropertyValue("--dot")).toBe("var(--good)");
+    expect(within(tab("Build")).getByRole("img", { name: "Flagged" })).toBe(dot("Build"));
+    expect(tabs().map((b) => b.title)).toEqual(["Planning: done, 3 of 3 Stages", "Build: Flagged, 0 of 2 Stages", "Ship: visited, 0 of 2 Stages"]);
+  });
+
+  it("shows today's Metro with no tabs when the Pipeline has no Phases", async () => {
+    fakeLaisso([ticket("A")]);
+    await showPage("A");
+    expect(document.querySelector('[data-role="phases"]')).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(stations()).toEqual(["plan", "implement"]);
+  });
+});

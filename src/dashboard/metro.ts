@@ -6,6 +6,7 @@ import type { DisplayState, PipelineListing, RouteArcView, SessionView, StagePro
 import type { TickStatus } from "../server/tick.ts";
 import type { Config, ProfileConfig, ProfileScope } from "../server/config.ts";
 import type { RunnerName } from "../pipeline/load.ts";
+import { ticketPhases } from "../pipeline/phases.ts";
 
 /** A Ticket as the diagram reads it: the Ledger's view, with the Sessions, Route arcs and Version upgrades the detail adds. */
 export type MetroTicket = TicketView & { sessions?: SessionView[]; arcs?: RouteArcView[]; upgrades?: UpgradeView[] };
@@ -136,22 +137,58 @@ function octagon(cx: number, cy: number, r: number): string {
   return p.join(" ");
 }
 
-/** The Ledger's mini track: a station per Stage, action Stages as ticks, the current one ringed in the state's colour. */
+/**
+ * The Ledger's mini track: a station per Stage, action Stages as ticks, the current one ringed in the state's colour.
+ * With Phases (LASSO-238, variant B), each Phase the Ticket isn't in folds into one short bar, green once passed and
+ * grey ahead, named on hover; the Phase it is in opens into its stations. A Done Ticket's bars are all green.
+ */
 export function metroTrack(t: TicketView): string {
-  let px = 6;
-  const pts = t.stages.map((s) => {
-    const p = { s, cx: px };
+  if (!t.stages.length) return `<svg viewBox="0 0 20 18" preserveAspectRatio="xMinYMid meet" data-role="track"></svg>`;
+  const layout = ticketPhases(t);
+  const ci = t.stage.index;
+  const where = `Stage ${ci + 1} of ${t.stages.length}`;
+  if (!layout) {
+    const run = trackStations(t, 0, t.stages.length - 1, 6);
+    return `<svg viewBox="0 0 ${run.next} 18" preserveAspectRatio="xMinYMid meet" data-role="track" aria-label="${esc(t.stage.label)}, ${where}">${run.svg}</svg>`;
+  }
+  const GAP = 6;
+  const passed = t.state === "abandoned" ? "var(--line)" : COL.done;
+  let x = 1;
+  let o = "";
+  layout.phases.forEach((p, k) => {
+    if (k === layout.current && t.state !== "done") {
+      const run = trackStations(t, p.first, p.last, x + 5);
+      o += run.svg;
+      x = run.last + 5 + GAP;
+      return;
+    }
+    const done = p.status === "done";
+    o += `<rect class="phase ${done ? "done" : "ahead"}" x="${x}" y="6" width="22" height="6" rx="3" fill="${done ? passed : "var(--surface2)"}"${done ? ` opacity=".85"` : ""}><title>${esc(p.name)}</title></rect>`;
+    x += 22 + GAP;
+  });
+  const at = layout.current >= 0 ? `${esc(layout.phases[layout.current]!.name)} › ` : "";
+  return `<svg viewBox="0 0 ${x - GAP + 1} 18" preserveAspectRatio="xMinYMid meet" data-role="track" aria-label="${at}${esc(t.stage.label)}, ${where}">${o}</svg>`;
+}
+
+/**
+ * The mini track's stations for Stages `from` to `to`, the first centred at `x0`: the line, the done part of it, and
+ * each station done, current, ahead or skipped. `last` is the last station's centre; `next` where one more would sit.
+ */
+function trackStations(t: TicketView, from: number, to: number, x0: number): { svg: string; last: number; next: number } {
+  let px = x0;
+  const pts = t.stages.slice(from, to + 1).map((s, j) => {
+    const p = { s, i: from + j, cx: px };
     px += s.kind === "action" ? 10 : 20;
     return p;
   });
-  if (!pts.length) return `<svg viewBox="0 0 20 18" preserveAspectRatio="xMinYMid meet" data-role="track"></svg>`;
   const ci = t.stage.index;
   const state = STATE_COLOUR[t.display.state] || "muted";
   const first = pts[0]!.cx;
-  let o = `<svg viewBox="0 0 ${px} 18" preserveAspectRatio="xMinYMid meet" data-role="track" aria-label="${esc(t.stage.label)}, Stage ${ci + 1} of ${pts.length}"><line x1="${first}" y1="9" x2="${pts[pts.length - 1]!.cx}" y2="9" stroke="var(--surface2)" stroke-width="3"/>`;
-  const reach = t.state === "done" ? pts.length - 1 : Math.max(0, Math.min(ci, pts.length - 1));
+  const last = pts[pts.length - 1]!.cx;
+  let o = `<line x1="${first}" y1="9" x2="${last}" y2="9" stroke="var(--surface2)" stroke-width="3"/>`;
+  const reach = t.state === "done" ? pts.length - 1 : Math.max(0, Math.min(ci - from, pts.length - 1));
   if (reach > 0) o += `<line x1="${first}" y1="9" x2="${pts[reach]!.cx}" y2="9" stroke="${t.state === "abandoned" ? "var(--line)" : COL.done}" stroke-width="3" opacity=".85"/>`;
-  pts.forEach(({ s, cx }, i) => {
+  pts.forEach(({ s, i, cx }) => {
     const done = t.state === "done" || i < ci,
       cur = t.state === "active" && i === ci;
     if (s.kind === "action") {
@@ -167,7 +204,7 @@ export function metroTrack(t: TicketView): string {
       ? `<circle class="current" cx="${cx}" cy="9" r="5" fill="var(--surface)" stroke="${c}" stroke-width="2.5"/><circle cx="${cx}" cy="9" r="2" fill="${c}"/>`
       : `<circle class="${done ? "done" : "ahead"}" cx="${cx}" cy="9" r="4" fill="${done ? c : "var(--surface)"}" stroke="${c}" stroke-width="2"/>`;
   });
-  return o + "</svg>";
+  return { svg: o, last, next: px };
 }
 
 /** The Pipelines list's small line of a Pipeline's Stages: a ring for a Runner or human Stage, a square for an action Stage. */
@@ -292,6 +329,12 @@ const ARC_LANE = 22;
 /** How far right of a station's centre an arc leaves it, and how far left one arrives. */
 const ARC_LEG = 6;
 
+/** What an arc is labelled with at its peak: the Route's name and its used/limit badge, or "sent by you" for sends. */
+export function arcLabel(a: RouteArcView): { name: string; badge: string } {
+  if (a.kind === "send") return { name: "sent by you" + (a.records.length > 1 ? ` ×${a.records.length}` : ""), badge: "" };
+  return { name: a.route!, badge: a.budget ? `${a.budget.used}/${a.budget.limit}` : "" };
+}
+
 /**
  * The Route arcs (LASSO-199), from source station to target over a band at the top of the diagram: the shortest in
  * the lowest lane, so arcs nest. Each is labelled at its peak with the Route's name and used/limit, red once spent; a
@@ -316,8 +359,7 @@ function routeArcsSvg(arcs: RouteArcView[], xOf: Map<string, number>, foot: numb
     const send = a.kind === "send";
     const sel = a.key === selected;
     const colour: Colour = send ? "warn" : "accent";
-    const name = send ? "sent by you" + (a.records.length > 1 ? ` ×${a.records.length}` : "") : a.route!;
-    const badge = !send && a.budget ? `${a.budget.used}/${a.budget.limit}` : "";
+    const { name, badge } = arcLabel(a);
     const nameW = Math.round(name.length * 6.2) + 14;
     const badgeW = badge ? Math.round(badge.length * 6) + 10 : 0;
     const w = nameW + badgeW;
@@ -553,13 +595,16 @@ function modeSummary(headless: string[], human: string[]): string {
  * A Ledger row's stage text: the Stage and its place, then the profile with a star only when a human overrode the
  * current Stage's profile, e.g. "plan · 3/8 · claude-fable*". Nothing extra otherwise (LASSO-63). A Stage visited
  * more than once shows the Visit count, and ↩ when a Route began this Visit, e.g. "review-pr ×3 ↩ · 1/4" (LASSO-199);
- * a human's send is not a Route and gets no ↩.
+ * a human's send is not a Route and gets no ↩. With Phases the Phase leads and the place goes, since the track's bars
+ * show it: "Build › implement ×2 ↩" (LASSO-238).
  */
 export function ledgerStageText(t: TicketView): string {
-  const place = t.stage.index < 0 ? "" : " · " + (t.stage.index + 1) + "/" + t.stages.length;
+  const layout = ticketPhases(t);
+  const phase = layout && layout.current >= 0 ? layout.phases[layout.current]!.name : null;
+  const place = phase !== null || t.stage.index < 0 ? "" : " · " + (t.stage.index + 1) + "/" + t.stages.length;
   const count = t.visit && t.visit.number > 1 ? " ×" + t.visit.number : "";
   const routed = t.visit?.arrivedBy === "route" ? " ↩" : "";
-  return t.stage.label + count + routed + place + (t.stage.override ? " · " + t.stage.override + "*" : "");
+  return (phase !== null ? phase + " › " : "") + t.stage.label + count + routed + place + (t.stage.override ? " · " + t.stage.override + "*" : "");
 }
 
 // Repo overrides (LASSO-74): a repo may define its own profile of a global's name, which replaces it whole for that

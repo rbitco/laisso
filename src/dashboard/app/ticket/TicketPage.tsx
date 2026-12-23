@@ -13,6 +13,7 @@ import { BudgetEditor, Gauges } from "./Budget.tsx";
 import { PrCount, PrPanel } from "./PullRequests.tsx";
 import { RouteRecords } from "./RouteRecords.tsx";
 import { Flow, Timeline } from "./Flow.tsx";
+import { usePhaseChoice } from "./PhaseStepper.tsx";
 import { SessionPane, sessionLabel, worktreeGone } from "./SessionPane.tsx";
 import { shownSession, type Shown } from "./selection.ts";
 import { StageProfiles } from "./StageProfiles.tsx";
@@ -225,12 +226,14 @@ function TicketBody({ ticket: t, select, refresh }: { ticket: TicketDetail; sele
   const go = (to: Selection) => void (location.hash = ticketHref(t.id, to));
   const setFocus = (stage: string | null) => go(stage ? { stage } : null);
   const triggers = <Triggers ticket={t} onExtend={() => setEditing(true)} refresh={refresh} />;
+  // The Phase the Metro shows (LASSO-284): a Stage link opens its Stage's Phase (LASSO-285); null with no Phases.
+  const phases = usePhaseChoice(t, narrowed);
   return (
     <>
       <TitleBar ticket={t} refresh={refresh}>
         {!t.flag && triggers}
       </TitleBar>
-      <Flow ticket={t} focus={narrowed} onFocus={setFocus} arc={arc} onArc={setArc} refresh={refresh} />
+      <Flow ticket={t} phases={phases} focus={narrowed} onFocus={setFocus} arc={arc} onArc={setArc} refresh={refresh} />
       {t.flag && <FlagBox ticket={t}>{triggers}</FlagBox>}
       <div className="dgrid">
         <div className="stack">

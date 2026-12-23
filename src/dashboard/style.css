@@ -809,3 +809,70 @@ button.quiet { background: transparent; }
   .pr-row.placeholder { min-height: 60px; }
 }
 textarea.raw.pr-lists-yaml { min-height: 200px; }
+/* Phase boxes in the Pipeline editor and Version view (LASSO-287): a folding box per Phase around its Stages. */
+.phase-boxes { display: grid; gap: 10px; margin-bottom: 8px; }
+.phase-box { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 8px 10px 0; }
+.phase-box.folded { padding-bottom: 8px; }
+.phase-box .phase-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 0; padding: 0; border-bottom: 0; }
+.phase-box.folded .phase-head { margin-bottom: 0; }
+.phase-box .phase-head .phase-fold { width: 26px; padding: 0; }
+.phase-box .phase-head .phase-name { font-weight: 600; font-size: 14px; color: var(--ink); }
+.phase-box .phase-head .phase-count { font-size: 12px; color: var(--muted); }
+.phase-dots { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; }
+.phase-dots i { --k: var(--run); width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--k); }
+.phase-dots i.k-human { --k: var(--amber); }
+.phase-dots i.k-wait { --k: var(--wait); }
+.phase-dots i.k-action { --k: var(--muted); border-radius: 2px; background: var(--k); }
+.phase-box .phase-head input.phase-name { width: 16ch; min-width: 0; padding: 2px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; font: inherit; font-weight: 600; font-size: 14px; color: var(--ink); }
+.phase-box .phase-head input.phase-name:hover, .phase-box .phase-head input.phase-name:focus { border-color: var(--line); background: var(--bg); }
+.phase-box .phase-head input.phase-name[aria-invalid="true"] { border-color: var(--crit); background: var(--crit-bg); }
+.phase-box .phase-head .phase-actions { margin-left: auto; display: flex; gap: 6px; }
+.phase-error { margin: -4px 0 8px 34px; font-size: 12px; color: var(--crit); }
+.phase-split { position: relative; z-index: 1; display: flex; align-items: center; height: 16px; margin: -6px 0 2px 50px; }
+.phase-split button { opacity: 0; padding: 0 6px; font-size: 11px; transition: opacity 0.12s; }
+.phase-split:hover button, .phase-split button:focus-visible { opacity: 1; }
+.pipe-form > .phase-group { justify-self: start; margin: 0 0 8px; }
+/* The Ticket page's Phase stepper (LASSO-284): a row of tabs over the Metro, one per Phase, and a Back link. */
+.phase-stepper { display: grid; gap: 8px; margin-bottom: 10px; }
+.phase-tabs { display: flex; align-items: stretch; }
+.phase-tab { flex: 1 1 0; min-width: 0; display: grid; gap: 4px; padding: 8px 12px; text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 0; cursor: pointer; }
+.phase-tab + .phase-tab { border-left: 0; }
+.phase-tab:first-child { border-radius: 8px 0 0 8px; }
+.phase-tab:last-child { border-radius: 0 8px 8px 0; }
+.phase-tab:only-child { border-radius: 8px; }
+.phase-tab:hover { background: var(--surface2); }
+.phase-tab.on { background: var(--accent-soft); box-shadow: inset 0 -2px 0 var(--accent); }
+.phase-tab .phase-head { display: flex; justify-content: space-between; gap: 6px; }
+.phase-tab .phase-head strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-tab .phase-status { font-size: 11px; white-space: nowrap; }
+.phase-tab .phase-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.phase-tab .phase-bar > span { display: block; height: 100%; background: var(--good); }
+.phase-tab .phase-count { font-size: 11px; color: var(--muted); }
+.phase-back { font-size: 12px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* Routes and sends crossing Phases (LASSO-285): chips at the scoped Metro's left (arriving) and right (leaving) edges. */
+.phase-track { display: flex; align-items: center; gap: 10px; }
+.phase-track > :not(.phase-edge) { flex: 1 1 0; min-width: 0; }
+.phase-edge { display: grid; gap: 6px; flex: 0 1 auto; max-width: 30%; }
+.phase-edge.leaving { justify-items: end; }
+.phase-chip { font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--surface); color: var(--accent); border: 1px solid var(--accent); cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-chip.send { color: var(--amber); border: 1px dashed var(--amber); }
+.phase-chip.spent { color: var(--crit); border-color: var(--crit); }
+.phase-chip:hover { background: var(--surface2); }
+.phase-chip.sel { border-width: 2px; padding: 1px 7px; font-weight: 600; }
+/* Narrow windows and many Phases (LASSO-286): tabs shrink instead of scrolling. Each tab other than the chosen and
+   current ones is a container, so it reacts to its own width: first the "n of m Stages" line goes, then the status
+   and bar give way to a status dot beside the name. The chosen and current tabs never shrink below their content. */
+.phase-tab { min-width: 32px; grid-template-columns: minmax(0, 1fr); }
+.phase-tab:not(.on):not(.current) { container: phase-tab / inline-size; }
+.phase-tab .phase-head strong { min-width: 0; }
+.phase-tab.on, .phase-tab.current { min-width: max-content; }
+.phase-tab .phase-dot { display: none; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+.phase-tab[data-status="ahead"] .phase-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+@container phase-tab (max-width: 140px) {
+  .phase-tab .phase-count { display: none; }
+}
+@container phase-tab (max-width: 100px) {
+  .phase-tab .phase-status, .phase-tab .phase-bar { display: none; }
+  .phase-tab .phase-head { justify-content: flex-start; align-items: center; }
+  .phase-tab .phase-dot { display: inline-block; }
+}

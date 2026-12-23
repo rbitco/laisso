@@ -239,6 +239,107 @@ describe("the Ledger", () => {
   });
 });
 
+// A six-Stage Pipeline in three Phases (LASSO-238): Planning is grill and plan, Build is implement, the ci tick and
+// review, Ship is open-pr.
+const PHASED: TicketView["stages"] = [
+  { name: "grill", kind: "runner", label: "grill", human: false, phase: "Planning", skippedAt: null },
+  { name: "plan", kind: "runner", label: "plan", human: false, phase: "Planning", skippedAt: null },
+  { name: "implement", kind: "runner", label: "implement", human: false, phase: "Build", skippedAt: null },
+  { name: "ci", kind: "action", label: "ci", human: false, phase: "Build", skippedAt: null },
+  { name: "review", kind: "runner", label: "review", human: false, phase: "Build", skippedAt: null },
+  { name: "open-pr", kind: "runner", label: "open-pr", human: false, phase: "Ship", skippedAt: null },
+];
+const PHASES = [
+  { name: "Planning", from: "grill" },
+  { name: "Build", from: "implement" },
+  { name: "Ship", from: "open-pr" },
+];
+
+function phased(id: string, at: string, over: Partial<TicketView> = {}): TicketView {
+  const index = PHASED.findIndex((s) => s.name === at);
+  return view(id, { stages: PHASED, phases: PHASES, stage: { name: at, kind: "runner", label: at, human: false, index, total: PHASED.length, repeat: false, override: null, phase: PHASED[index]!.phase! }, ...over });
+}
+
+const svgOf = (id: string) => role(row(id), "track").querySelector("svg")!;
+/** Each Phase bar on a row's track: its name on hover and its colour. */
+const bars = (id: string) => [...svgOf(id).querySelectorAll("rect.phase")].map((r) => [r.querySelector("title")!.textContent, r.getAttribute("fill")]);
+const stations = (id: string) => [...svgOf(id).querySelectorAll("circle[class]")].map((c) => c.getAttribute("class"));
+
+describe("a Ledger row on a Pipeline with Phases", () => {
+  it("folds the other Phases into bars named on hover and opens the current one into its stations, ticks and colours as today", async () => {
+    const stages = PHASED.map((s) => (s.name === "implement" ? { ...s, skippedAt: ago(30) } : s));
+    fakeLaisso([phased("A", "review", { stages, display: { state: "flagged", label: "Flagged", why: "review ran out of Rounds" } })]);
+    render(<Ledger hidden={DEFAULT_HIDDEN} visit={1} />);
+    await screen.findByText("Ticket A");
+    expect(bars("A")).toEqual([
+      ["Planning", "var(--good)"],
+      ["Ship", "var(--surface2)"],
+    ]);
+    // Build's stations: implement skipped, the ci tick passed, review current in the Flagged colour.
+    expect(stations("A")).toEqual(["skipped", "current"]);
+    expect(svgOf("A").querySelector("rect:not(.phase)")!.getAttribute("fill")).toBe("var(--good)");
+    expect(svgOf("A").querySelector("circle.current")!.getAttribute("stroke")).toBe("var(--crit)");
+    expect(svgOf("A").getAttribute("aria-label")).toBe("Build › review, Stage 5 of 6");
+    expect(role(row("A"), "stage-text").textContent).toBe("Build › review");
+  });
+
+  it("leads the Stage text with the Phase, keeps ×n, ↩ and the override, and drops n/total", async () => {
+    fakeLaisso([
+      phased("A", "implement", { visit: { number: 2, arrivedBy: "route", route: "back", chosenBy: "check" } }),
+      phased("B", "grill", { stage: { name: "grill", kind: "runner", label: "grill", human: false, index: 0, total: 6, repeat: false, override: "codex", phase: "Planning" } }),
+    ]);
+    render(<Ledger hidden={DEFAULT_HIDDEN} visit={1} />);
+    await screen.findByText("Ticket A");
+    expect(role(row("A"), "stage-text").textContent).toBe("Build › implement ×2 ↩");
+    expect(role(row("B"), "stage-text").textContent).toBe("Planning › grill · codex*");
+  });
+
+  it("opens the earlier Phase a Ticket was Routed back into and greys the later ones", async () => {
+    fakeLaisso([phased("A", "plan", { display: { state: "holding", label: "Holding", why: "ci failed" }, visit: { number: 2, arrivedBy: "route", route: "back", chosenBy: "check" } })]);
+    render(<Ledger hidden={DEFAULT_HIDDEN} visit={1} />);
+    await screen.findByText("Ticket A");
+    expect(bars("A")).toEqual([
+      ["Build", "var(--surface2)"],
+      ["Ship", "var(--surface2)"],
+    ]);
+    expect(stations("A")).toEqual(["done", "current"]);
+    expect(svgOf("A").querySelector("circle.current")!.getAttribute("stroke")).toBe("var(--amber)");
+    expect(role(row("A"), "stage-text").textContent).toBe("Planning › plan ×2 ↩");
+  });
+
+  it("shows a Done Ticket's bars all green and an Abandoned one greyed as today", async () => {
+    fakeLaisso([
+      phased("C", "open-pr", { state: "done", display: { state: "done", label: "Done", why: "merged" } }),
+      phased("D", "implement", { state: "abandoned", display: { state: "abandoned", label: "Abandoned", why: "abandoned" } }),
+    ]);
+    render(<Ledger hidden={new Set()} visit={1} />);
+    await screen.findByText("Ticket C");
+    expect(bars("C")).toEqual([
+      ["Planning", "var(--good)"],
+      ["Build", "var(--good)"],
+      ["Ship", "var(--good)"],
+    ]);
+    expect(stations("C")).toEqual([]);
+    // Abandoned: the Phase it stopped in stays open with no current station, and what it passed is grey, not green.
+    expect(bars("D")).toEqual([
+      ["Planning", "var(--line)"],
+      ["Ship", "var(--surface2)"],
+    ]);
+    expect(stations("D")).toEqual(["ahead", "ahead"]);
+  });
+
+  it("draws today's mini Metro and text for a Ticket whose Pipeline has no Phases, beside one that has them", async () => {
+    fakeLaisso([phased("A", "review"), view("B")]);
+    render(<Ledger hidden={DEFAULT_HIDDEN} visit={1} />);
+    await screen.findByText("Ticket B");
+    expect(svgOf("B").querySelectorAll("rect.phase")).toHaveLength(0);
+    expect(stations("B")).toEqual(["done", "current"]);
+    expect(svgOf("B").getAttribute("aria-label")).toBe("implement, Stage 2 of 2");
+    expect(svgOf("B").getAttribute("viewBox")).toBe("0 0 46 18");
+    expect(role(row("B"), "stage-text").textContent).toBe("implement · 2/2");
+  });
+});
+
 describe("a Ledger row's quick action", () => {
   it("pulls the trigger without opening the Ticket, then reads the Ledger again", async () => {
     const laisso = fakeLaisso([flagged(), review()]);

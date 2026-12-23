@@ -1,5 +1,6 @@
 import { createClient, type Client } from "./client.ts";
-import type { Health, TicketView, TicketDetail, SessionView, VersionView } from "../api/views.ts";
+import { DISPLAY_LABEL, type Health, type TicketView, type TicketDetail, type SessionView, type VersionView } from "../api/views.ts";
+import { ticketPhases, type PhaseSpan } from "../pipeline/phases.ts";
 
 export interface StatusOptions {
   portFlag?: number;
@@ -48,13 +49,22 @@ function renderWhich(h: Health): string {
   return `laisso ${h.version}  home ${h.home}`;
 }
 
-function renderLedger(tickets: TicketView[]): string {
-  const rows = tickets.map((t) => [t.display.label, t.label, t.repo, t.stage.label, t.title, t.display.why]);
+/** `laisso status`: one row per Ticket, its Stage read "<Phase> › <Stage>" when its Version has Phases. */
+export function renderLedger(tickets: TicketView[]): string {
+  const rows = tickets.map((t) => [t.display.label, t.label, t.repo, t.stage.phase ? `${t.stage.phase} › ${t.stage.label}` : t.stage.label, t.title, t.display.why]);
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
   return rows.map((r) => r.map((cell, i) => cell.padEnd(widths[i]!)).join("  ").trimEnd()).join("\n");
 }
 
-function renderDetail(t: TicketDetail): string {
+/** `laisso status <ticket>`: what the Ticket is, where it is, its Stages (under Phase headings when it has Phases), and its Sessions. */
+export function renderDetail(t: TicketDetail): string {
+  const layout = ticketPhases(t);
+  const here = layout && layout.current >= 0 ? layout.phases[layout.current]! : null;
+  const place = here ? `${here.name}, ${t.stage.index - here.first + 1} of ${here.count} · ${t.stage.index + 1} of ${t.stage.total}` : `${t.stage.index + 1} of ${t.stage.total}`;
+  const stageLine = (s: TicketDetail["stages"][number], i: number, indent: string) => `${indent}${i === t.stage.index ? ">" : " "} ${s.label}${s.human ? " (human)" : ""}${s.skippedAt ? " (skipped)" : ""}`;
+  const stages = layout
+    ? phaseHeadings(layout.phases).flatMap(([heading, p]) => [`  ${heading}`, ...t.stages.slice(p.first, p.last + 1).map((s, k) => stageLine(s, p.first + k, "    "))])
+    : t.stages.map((s, i) => stageLine(s, i, "  "));
   const lines = [
     `${t.reference ?? t.id}  ${t.title}`,
     `state:     ${t.display.label} (${t.display.why})`,
@@ -64,14 +74,14 @@ function renderDetail(t: TicketDetail): string {
     ...(t.targetBranch ? [`target:    ${t.targetBranch}`] : []),
     `worktree:  ${t.worktree}`,
     `pipeline:  ${t.pipeline}${t.pipelineVersion === null ? "" : " v" + t.pipelineVersion}`,
-    `stage:     ${t.stage.label} (${t.stage.index + 1} of ${t.stage.total})`,
+    `stage:     ${t.stage.label} (${place})`,
     ...prerequisiteBlock(t),
     ...prBlock(t),
     `budget:    ${budgetLine(t)}`,
     `url:       ${t.url}`,
     "",
     "stages:",
-    ...t.stages.map((s, i) => `  ${i === t.stage.index ? ">" : " "} ${s.label}${s.human ? " (human)" : ""}${s.skippedAt ? " (skipped)" : ""}`),
+    ...stages,
   ];
   if (t.flag) lines.splice(2, 0, `flag:      ${t.flag.reason}${t.flag.detail ? `: ${t.flag.detail}` : ""}`);
   if (t.mirrorPending) lines.splice(2, 0, "tracker:   labels not written yet; retried each tick");
@@ -82,6 +92,13 @@ function renderDetail(t: TicketDetail): string {
   }
   if (t.sessions.length) lines.push("", "sessions:", ...t.sessions.map((s) => `  ${sessionLine(s)}`));
   return lines.join("\n");
+}
+
+/** Each Phase's heading, "<Phase>  <state> d/n", the names padded to line up; the current Phase's state is the Ticket's live one. */
+function phaseHeadings(phases: PhaseSpan[]): Array<[string, PhaseSpan]> {
+  const width = Math.max(...phases.map((p) => p.name.length));
+  const word = (p: PhaseSpan) => (p.state ? DISPLAY_LABEL[p.state].toLowerCase() : p.status === "ahead" ? "not yet" : p.status);
+  return phases.map((p) => [`${p.name.padEnd(width)}  ${word(p)} ${p.done}/${p.count}`, p]);
 }
 
 /** The Ticket's Prerequisites, one line each with its threshold, whether it is met, and the Stage it gates; nothing when it has none. */

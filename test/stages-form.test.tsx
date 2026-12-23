@@ -565,3 +565,379 @@ describe("moving and adding Stages among reused ones (LASSO-223)", () => {
     expect(laisso.sent).toEqual([{ method: "PATCH", route: "/api/pipelines/default", body: { order: ["plan", { name: "triage", prompt: "Triage." }, "implement", "review", "smoke"] } }]);
   });
 });
+
+// Phases in the editor (LASSO-287, LASSO-288, LASSO-289): a box per Phase over its Stages.
+const runnerStage = (name: string, extra: Partial<Extract<StageFields, { kind: "runner" }>> = {}): StageFields => ({ kind: "runner", name, label: name, prompt: name + ".", skills: [], profile: null, human: false, advance: true, artifact: null, repeat: null, budget: {}, ...extra });
+const CI: StageFields = { kind: "wait", name: "ci", label: "ci", wait: "action ci-green", waitWith: {}, advance: true, budget: {} };
+const MERGE: StageFields = { kind: "action", name: "notify", label: "Review", action: "transition", with: { status: "Review" } };
+const STAGES = [runnerStage("grill"), runnerStage("spec", { human: true }), runnerStage("implement"), CI, MERGE];
+const PHASES = [
+  { name: "Planning", from: "grill" },
+  { name: "Build", from: "implement" },
+  { name: "Ship", from: "ci" },
+];
+const PHASED: PipelineView = { profile: null, budget: {}, stages: STAGES, phases: PHASES };
+const boxes = () => [...document.querySelectorAll<HTMLElement>('[data-role="phase-box"]')];
+const box = (name: string) => screen.getByRole("region", { name });
+const namesIn = (el: HTMLElement) => [...el.querySelectorAll(".stage .nm")].map((n) => n.textContent);
+const fold = (name: string) => within(box(name)).getByRole("button", { name: /^(fold|unfold) / });
+const phaseNames = () => boxes().map((b) => b.querySelector<HTMLInputElement>("input.phase-name")!.value);
+const nameInput = (name: string) => within(box(name)).getByRole("textbox", { name: "Phase name" });
+const split = (stage: string) => screen.getByRole("button", { name: `split here: a new Phase from ${stage}` });
+
+describe("Phase boxes (LASSO-287)", () => {
+  it("draws one box per Phase with its name, Stage count and a tooltip naming the Stage it runs through", async () => {
+    fakeLaisso();
+    await showForm(PHASED);
+    expect(boxes().map((b) => b.querySelector<HTMLInputElement>("input.phase-name")!.value + " " + b.querySelector(".phase-count")!.textContent)).toEqual(["Planning 2 Stages", "Build 1 Stage", "Ship 2 Stages"]);
+    expect(boxes().map((b) => b.querySelector(".phase-head")!.getAttribute("title"))).toEqual(["through spec", "through implement", "through notify"]);
+    expect(namesIn(box("Planning"))).toEqual(["grill", "spec"]);
+    expect(namesIn(box("Build"))).toEqual(["implement"]);
+    expect(namesIn(box("Ship"))).toEqual(["ci", "notify"]);
+    // Stations count on across the boxes.
+    expect([...document.querySelectorAll(".rail > .stage .station")].map((s) => s.textContent)).toEqual(["1", "2", "3", "4", "5"]);
+  });
+
+  it("folds a box to a dot per Stage in its kind's colour, without saving anything", async () => {
+    fakeLaisso();
+    const { user } = await showForm(PHASED);
+    expect(box("Planning").querySelector('[data-role="phase-dots"]')).toBeNull();
+    await user.click(fold("Planning"));
+    await user.click(fold("Ship"));
+    expect(fold("Planning").getAttribute("aria-expanded")).toBe("false");
+    expect(box("Planning").querySelector(".rail")!.hasAttribute("hidden")).toBe(true);
+    const dots = (name: string) => [...box(name).querySelectorAll('[data-role="phase-dots"] i')].map((i) => `${i.className} ${i.getAttribute("title")}`);
+    expect(dots("Planning")).toEqual(["k-runner grill", "k-human spec"]);
+    expect(dots("Ship")).toEqual(["k-wait ci", "k-action notify"]);
+    expect(box("Build").querySelector(".rail")!.hasAttribute("hidden")).toBe(false);
+    expect(saveState()).toBe("No unsaved changes");
+    await user.click(fold("Planning"));
+    expect(box("Planning").querySelector(".rail")!.hasAttribute("hidden")).toBe(false);
+    expect(box("Planning").querySelector('[data-role="phase-dots"]')).toBeNull();
+  });
+
+  it("keeps Expand all and Collapse all to the Stages' fields, leaving folded boxes folded", async () => {
+    fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(fold("Build"));
+    await user.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(stage("grill").className).toContain("open");
+    expect(stage("implement").className).toContain("open");
+    expect(fold("Build").getAttribute("aria-expanded")).toBe("false");
+    await user.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(stage("grill").className).not.toContain("open");
+    expect(fold("Build").getAttribute("aria-expanded")).toBe("false");
+    expect(fold("Planning").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("saves other edits without touching the phases: block", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(fold("Planning"));
+    await user.click(toggle("implement"));
+    await user.type(within(stage("implement")).getByRole("textbox", { name: "Skills" }), "tdd");
+    await user.click(screen.getByRole("button", { name: "move ci down" }));
+    await user.click(screen.getByRole("button", { name: "move ci up" }));
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent).toEqual([{ method: "PATCH", route: "/api/pipelines/default", body: { stages: { implement: { skills: ["tdd"] } } } }]);
+  });
+
+  it("moves a Stage inside its box, from: following the Stage now first", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(screen.getByRole("button", { name: "move notify up" }));
+    expect(namesIn(box("Ship"))).toEqual(["notify", "ci"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["grill", "spec", "implement", "notify", "ci"], phases: [PHASES[0], PHASES[1], { name: "Ship", from: "notify" }] });
+  });
+
+  it("adds a Stage inside the box it was added in", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(within(box("Planning")).getByRole("button", { name: "add a Stage after spec" }));
+    await user.click(screen.getByRole("button", { name: "+ Runner Stage" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "plan");
+    expect(namesIn(box("Planning"))).toEqual(["grill", "spec", "plan"]);
+    expect(namesIn(box("Build"))).toEqual(["implement"]);
+    expect(box("Planning").querySelector(".phase-head")!.getAttribute("title")).toBe("through plan");
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["grill", "spec", { name: "plan" }, "implement", "ci", "notify"] });
+  });
+
+  it("rewrites from: when the Stage a Phase starts at is renamed or removed", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(toggle("implement"));
+    const name = within(stage("implement")).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "build");
+    await user.click(within(stage("ci")).getByRole("button", { name: "remove ci" }));
+    expect(box("Ship").querySelector(".phase-count")!.textContent).toBe("1 Stage");
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({
+      stages: { implement: { name: "build" } },
+      order: ["grill", "spec", "implement", "notify"],
+      phases: [
+        { name: "Planning", from: "grill" },
+        { name: "Build", from: "build" },
+        { name: "Ship", from: "notify" },
+      ],
+    });
+  });
+
+  it("shows reused Stages' source tags inside their boxes", async () => {
+    fakeLaisso();
+    const reuse: NonNullable<LoadedPipeline["reuse"]> = STAGES.map((s, i) => (i < 2 ? { stage: s, origin: { pipeline: "planning", stage: s.name, how: "include" as const }, source: s, skipped: false } : { stage: s, origin: null, source: null, skipped: false }));
+    await showForm(PHASED, [], reuse);
+    expect([...box("Planning").querySelectorAll('[data-role="reuse-tag"]')].map((t) => t.textContent)).toEqual(["from planning", "from planning"]);
+    expect(box("Build").querySelector('[data-role="reuse-tag"]')).toBeNull();
+  });
+
+  it("draws a Pipeline without Phases as one line, as before", async () => {
+    fakeLaisso();
+    await showForm({ ...PHASED, phases: undefined });
+    expect(boxes()).toHaveLength(0);
+    expect(document.querySelector('[data-role="stage-list"]')!.className).toBe("rail");
+    expect(document.querySelectorAll('[data-role="stage-list"] > .stage')).toHaveLength(5);
+  });
+});
+
+describe("creating and editing Phases (LASSO-288)", () => {
+  const PLAIN: PipelineView = { ...PHASED, phases: undefined };
+
+  it("groups a Pipeline without Phases into one Phase over every Stage, which Save writes", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PLAIN);
+    expect(boxes()).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: "+ Group Stages into Phases" }));
+    expect(phaseNames()).toEqual(["Phase 1"]);
+    expect(namesIn(box("Phase 1"))).toEqual(["grill", "spec", "implement", "ci", "notify"]);
+    expect(screen.queryByRole("button", { name: "+ Group Stages into Phases" })).toBeNull();
+    expect(saveState()).toBe("Unsaved changes");
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent).toEqual([{ method: "PATCH", route: "/api/pipelines/default", body: { phases: [{ name: "Phase 1", from: "grill" }] } }]);
+  });
+
+  it("offers Split here only between two Stages of a box, and starts a Phase n at the lower Stage", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    expect([...document.querySelectorAll('[data-role="phase-split"]')].map((b) => b.getAttribute("aria-label"))).toEqual(["split here: a new Phase from spec", "split here: a new Phase from notify"]);
+    await user.click(split("spec"));
+    expect(phaseNames()).toEqual(["Planning", "Phase 2", "Build", "Ship"]);
+    expect(namesIn(box("Planning"))).toEqual(["grill"]);
+    expect(namesIn(box("Phase 2"))).toEqual(["spec"]);
+    await user.click(split("notify"));
+    // The placeholder numbers a Phase by its place.
+    expect(phaseNames()).toEqual(["Planning", "Phase 2", "Build", "Ship", "Phase 5"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({
+      phases: [
+        { name: "Planning", from: "grill" },
+        { name: "Phase 2", from: "spec" },
+        { name: "Build", from: "implement" },
+        { name: "Ship", from: "ci" },
+        { name: "Phase 5", from: "notify" },
+      ],
+    });
+  });
+
+  it("merges a box with the next, its Stages joining this one", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    expect(within(box("Ship")).queryByRole("button", { name: /^Merge with/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Remove Phases" })).toBeNull();
+    await user.click(within(box("Planning")).getByRole("button", { name: "Merge with Build" }));
+    expect(phaseNames()).toEqual(["Planning", "Ship"]);
+    expect(namesIn(box("Planning"))).toEqual(["grill", "spec", "implement"]);
+    expect(within(box("Planning")).getByRole("button", { name: "Merge with Ship" })).toBeTruthy();
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ phases: [PHASES[0], PHASES[2]] });
+  });
+
+  it("renames a Phase in its header, keeping its box folded", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(fold("Build"));
+    await user.clear(nameInput("Build"));
+    await user.type(nameInput("unnamed Phase"), "Code");
+    expect(phaseNames()).toEqual(["Planning", "Code", "Ship"]);
+    expect(fold("Code").getAttribute("aria-expanded")).toBe("false");
+    // A split above it doesn't unfold it either.
+    await user.click(split("spec"));
+    expect(fold("Code").getAttribute("aria-expanded")).toBe("false");
+    expect(fold("Phase 2").getAttribute("aria-expanded")).toBe("true");
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ phases: [PHASES[0], { name: "Phase 2", from: "spec" }, { name: "Code", from: "implement" }, PHASES[2]] });
+  });
+
+  it("offers Remove Phases once one Phase is left, which Save writes as no phases:", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(screen.getByRole("button", { name: "Merge with Build" }));
+    await user.click(screen.getByRole("button", { name: "Merge with Ship" }));
+    expect(phaseNames()).toEqual(["Planning"]);
+    await user.click(within(box("Planning")).getByRole("button", { name: "Remove Phases" }));
+    expect(boxes()).toHaveLength(0);
+    expect(document.querySelector('[data-role="stage-list"]')!.className).toBe("rail");
+    expect(screen.getByRole("button", { name: "+ Group Stages into Phases" })).toBeTruthy();
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ phases: null });
+  });
+
+  it("sends nothing for Phase edits that end where they started", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PLAIN);
+    await user.click(screen.getByRole("button", { name: "+ Group Stages into Phases" }));
+    await user.click(screen.getByRole("button", { name: "Remove Phases" }));
+    await save(user);
+    expect(notice().textContent).toBe("nothing changed");
+    expect(laisso.sent).toEqual([]);
+  });
+
+  it("shows an empty name as the load error and refuses to save", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.clear(nameInput("Build"));
+    const input = nameInput("unnamed Phase");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(box("unnamed Phase").querySelector('[data-role="phase-error"]')!.textContent).toBe("Pipeline default phase 2 needs a name");
+    await save(user);
+    expect(notice().textContent).toBe("Pipeline default phase 2 needs a name");
+    expect(document.activeElement).toBe(input);
+    expect(laisso.sent).toEqual([]);
+    await user.type(input, "Build");
+    expect(box("Build").querySelector('[data-role="phase-error"]')).toBeNull();
+  });
+
+  it("shows a name used twice as the load error on each Phase that has it, and refuses to save", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    const ship = nameInput("Ship");
+    await user.clear(ship);
+    await user.type(ship, " Planning ");
+    expect(boxes().map((b) => b.querySelector('[data-role="phase-error"]')?.textContent ?? null)).toEqual(["Pipeline default has two Phases named Planning", null, "Pipeline default has two Phases named Planning"]);
+    await save(user);
+    expect(notice().textContent).toBe("Pipeline default has two Phases named Planning");
+    expect(laisso.sent).toEqual([]);
+  });
+
+  it("still asks before a Phase save that breaks other Pipelines", async () => {
+    const laisso = fakeLaisso();
+    laisso.state.breaks = "Saving default breaks 1 Pipeline: bug-fix";
+    const { user } = await showForm(PHASED);
+    await user.click(screen.getByRole("button", { name: "Merge with Build" }));
+    await save(user);
+    const confirm = await screen.findByRole("alertdialog");
+    await user.click(within(confirm).getByRole("button", { name: "Save anyway" }));
+    await waitFor(() => expect(laisso.sent).toHaveLength(2));
+    expect(laisso.sent[1]).toEqual({ method: "PATCH", route: "/api/pipelines/default?confirm=1", body: { phases: [PHASES[0], PHASES[2]] } });
+  });
+});
+
+describe("moving Phase boundaries (LASSO-289)", () => {
+  const up = (name: string) => screen.getByRole("button", { name: `move ${name} up` });
+  const down = (name: string) => screen.getByRole("button", { name: `move ${name} down` });
+
+  it("moves a Phase's first Stage up into the Phase before, keeping the run order, and its last down into the next", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    expect(up("ci").getAttribute("title")).toBe("move this Stage into Build, keeping its place");
+    expect(down("spec").getAttribute("title")).toBe("move this Stage into Build, keeping its place");
+    expect(up("notify").getAttribute("title")).toBe("run this Stage earlier");
+    await user.click(up("ci"));
+    expect(namesIn(box("Build"))).toEqual(["implement", "ci"]);
+    expect(namesIn(box("Ship"))).toEqual(["notify"]);
+    await user.click(down("spec"));
+    expect(namesIn(box("Planning"))).toEqual(["grill"]);
+    expect(namesIn(box("Build"))).toEqual(["spec", "implement", "ci"]);
+    expect([...document.querySelectorAll(".rail > .stage .nm")].map((n) => n.textContent)).toEqual(["grill", "spec", "implement", "ci", "notify"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ phases: [PHASES[0], { name: "Build", from: "spec" }, { name: "Ship", from: "notify" }] });
+  });
+
+  it("refuses a move across a boundary that would empty a Phase, saying why", async () => {
+    fakeLaisso();
+    const { user } = await showForm(PHASED);
+    // Build holds only implement.
+    for (const button of [up("implement"), down("implement")]) {
+      expect(button.hasAttribute("disabled")).toBe(true);
+      expect(button.getAttribute("title")).toBe("Build would have no Stages left; merge it instead");
+    }
+    await user.click(down("spec"));
+    expect(down("grill").getAttribute("title")).toBe("Planning would have no Stages left; merge it instead");
+    expect(down("grill").hasAttribute("disabled")).toBe(true);
+    // Once Build holds two, implement can leave it.
+    expect(down("implement").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("reorders inside a box as before", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(down("grill"));
+    expect(namesIn(box("Planning"))).toEqual(["spec", "grill"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["spec", "grill", "implement", "ci", "notify"], phases: [{ name: "Planning", from: "spec" }, PHASES[1], PHASES[2]] });
+  });
+
+  it("adds a Stage at a boundary into the box it was added in", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(within(box("Build")).getByRole("button", { name: "add a Stage after implement" }));
+    await user.click(screen.getByRole("button", { name: "+ Runner Stage" }));
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "lint");
+    expect(namesIn(box("Build"))).toEqual(["implement", "lint"]);
+    expect(namesIn(box("Ship"))).toEqual(["ci", "notify"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["grill", "spec", "implement", { name: "lint" }, "ci", "notify"] });
+  });
+
+  it("writes a Phase from its next Stage when its first is removed", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(screen.getByRole("button", { name: "remove grill" }));
+    expect(box("Planning").querySelector(".phase-count")!.textContent).toBe("1 Stage");
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["spec", "implement", "ci", "notify"], phases: [{ name: "Planning", from: "spec" }, PHASES[1], PHASES[2]] });
+  });
+
+  it("merges a Phase whose only Stage is removed into the one before", async () => {
+    const laisso = fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(screen.getByRole("button", { name: "remove implement" }));
+    expect(phaseNames()).toEqual(["Planning", "Ship"]);
+    expect(namesIn(box("Planning"))).toEqual(["grill", "spec", "implement"]);
+    await save(user);
+    await waitFor(() => expect(notice().textContent).toBe("saved default"));
+    expect(laisso.sent[0]!.body).toEqual({ order: ["grill", "spec", "ci", "notify"], phases: [PHASES[0], PHASES[2]] });
+  });
+
+  it("merges a Phase whose only new Stage is taken away, and a first Phase into the next", async () => {
+    fakeLaisso();
+    const { user } = await showForm(PHASED);
+    await user.click(split("notify"));
+    await user.click(within(box("Phase 4")).getByRole("button", { name: "add a Stage after notify" }));
+    await user.click(screen.getByRole("button", { name: "+ Action Stage" }));
+    expect(namesIn(box("Phase 4"))).toEqual(["notify", "New Stage"]);
+    await user.click(up("notify"));
+    expect(namesIn(box("Phase 4"))).toEqual(["New Stage"]);
+    await user.click(screen.getByRole("button", { name: "remove the new Stage" }));
+    expect(phaseNames()).toEqual(["Planning", "Build", "Ship"]);
+    await user.click(screen.getByRole("button", { name: "remove grill" }));
+    await user.click(screen.getByRole("button", { name: "remove spec" }));
+    expect(phaseNames()).toEqual(["Build", "Ship"]);
+    expect(namesIn(box("Build"))).toEqual(["grill", "spec", "implement"]);
+  });
+});

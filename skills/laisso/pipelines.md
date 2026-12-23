@@ -34,6 +34,8 @@ track as from an earlier Version.
 | `stages` | required, a non-empty list of Stages, run in order |
 | `profile` | optional: the Agent Profile every Runner Stage inherits |
 | `budget` | optional: only `spend` (USD per Ticket, number 0 or more). `rounds`, `attempts` and `wallTime` belong on a Stage. |
+| `intake` | optional: `false` keeps the Pipeline as parts, as [Pipelines kept as parts](#pipelines-kept-as-parts-intake-false) says |
+| `phases` | optional: groups the Stages for display, as [Phases](#phases) says |
 
 Any other top-level field is an error. `runner:` is the old form: write
 `profile:` and define the profile in config.yaml.
@@ -632,8 +634,10 @@ would stop another Pipeline loading (a `use` naming a Stage that is gone, a
 "Saving <name> breaks N Pipelines: ..." listing each one and why. The
 dashboard asks first and offers Save anyway or Delete anyway; through the
 API, `PUT`, `PATCH` or `DELETE /api/pipelines/<name>` answers 409 with the
-list, and the same request with `?confirm=1` goes ahead. A broken reuser
-then shows in `laisso doctor`'s Pipelines section until it is fixed.
+list, and the same request with `?confirm=1` goes ahead. The same goes for a
+reuser's [Phases](#phases-and-reused-stages): a Stage added in front of its
+first Phase, or a rename or removal of a Stage its `from` names. A broken
+reuser then shows in `laisso doctor`'s Pipelines section until it is fixed.
 
 The dashboard's Pipeline page lists the Pipelines that reuse the one open,
 and each Stage card marks which of them copy it. A reusing Pipeline opens
@@ -671,10 +675,97 @@ Each message names the Pipeline and the entry, as `stage N (use p.s)` or
 | `Pipeline a: reuse loop a → b → a` | a Pipeline reaches itself through reuse |
 | `Pipeline x: intake must be true or false` | |
 
+Phase messages are listed under [Phases](#when-phases-dont-load).
+
 `laisso doctor` lists every Pipeline as `ok`, `ok (parts)`, or `does not
 load:` with the message, and exits 1 when any does not load. The
 dashboard's Pipelines page and Intake show the same message, and `laisso
 add` refuses a Pipeline that does not load with it.
+
+## Phases
+
+A Phase is a named, unbroken run of Stages, for display only: the Ticket
+page, the Ledger, the Pipeline editor and `laisso status` fold a long
+Pipeline into its Phases. Phases change nothing about how a Ticket moves:
+Routes, Visits, Budgets, Agent Profiles and Send to Stage work as without
+them. Leave them out of a short Pipeline; they help from about 8 Stages.
+
+```yaml laisso-pipeline
+stages:
+  - name: grill
+    prompt: Ask me about the change until it is clear.
+    human: true
+  - name: plan
+    prompt: Write PLAN.md.
+  - name: implement
+    prompt: Carry out PLAN.md.
+  - name: document
+    prompt: Update the docs.
+  - name: open-pr
+    prompt: Open a PR.
+  - name: review
+    prompt: Address the PR's feedback.
+phases:
+  - name: Planning
+    from: grill
+  - name: Build
+    from: implement
+  - name: Ship
+    from: open-pr
+```
+
+`phases` is a list; each entry takes only these fields:
+
+| Field | Rule |
+| --- | --- |
+| `name` | required: free text, such as `Code review`; trimmed, unique in the Pipeline |
+| `from` | required: the name of the Stage the Phase starts at |
+
+Each Phase runs from its `from` Stage to the Stage before the next Phase's
+`from`, the last to the end. The first Phase must start at the first
+Stage, the list must be in Stage order, and no two Phases may start at the
+same Stage, so every Stage is in exactly one Phase. One Phase covering
+every Stage is allowed. An empty `phases: []` is the same as none.
+
+### Phases and reused Stages
+
+Phases are checked after reuse is expanded, against the full Stage list.
+`from` may name a Stage copied by `use` or `include`, by its name in this
+Pipeline: the new name when `name:` (beside `use`, or under an include's
+`change`) renamed it, never the old one. `include` never brings the
+source's Phases; the reusing Pipeline has only those it declares. A Stage
+the source later adds inside an included run joins the Phase it lands in.
+
+A source edit that puts a Stage in front of a reuser's first Phase, or
+renames or removes a Stage a reuser's `from` names, stops that reuser
+loading. It is ordinary reuse breakage, as [Editing a source
+Pipeline](#editing-a-source-pipeline) says: the save asks first, and doctor
+reports the reuser with the Phase message. A Pipeline kept as parts
+(`intake: false`) may declare Phases under the same rules.
+
+### Phases and Versions
+
+Phases are frozen into the Version a Ticket pins, like its Stages, so an
+edit never reshapes a Ticket under way. An edit to `phases` alone gets a new
+Version number at the next Intake. Upgrade brings the new Phases; when the
+Stages are unchanged the Ticket keeps its Stage with no picker.
+
+### When Phases don't load
+
+Each message starts `Pipeline <name>`; `phase N` counts entries from 1.
+
+| Message | Fix |
+| --- | --- |
+| `Pipeline x: phases must be a list, each with name and from` | write `phases:` as a list of `- name: ...` / `from: ...` entries, not a mapping |
+| `Pipeline x phase N is not a mapping with name and from` | give the entry `name` and `from` fields |
+| `Pipeline x phase N: K is not a field of a Phase; it takes name and from` | remove `K` |
+| `Pipeline x phase N needs a name` | give it a non-blank `name` |
+| `Pipeline x Phase P needs from: <Stage>` | add `from:` naming its first Stage |
+| `Pipeline x Phase P: from s is not a Stage of this Pipeline` | fix the typo, or the source renamed or removed `s`: name the Stage as this Pipeline has it now |
+| `Pipeline x has two Phases named P` | rename one |
+| `Pipeline x Phase P starts at s, but the first Phase must start at the first Stage, t` | start the first Phase at `t`, or a Stage was added in front (perhaps in an included source): move `from` up or add a Phase for it |
+| `Pipeline x: Phases P and Q both start at Stage s` | each Phase needs at least one Stage: move one `from`, or drop a Phase |
+| `Pipeline x Phase Q starts at s, before Phase P at t; list Phases in Stage order` | reorder the list to follow the Stages |
 
 ## The default Pipeline
 
@@ -682,10 +773,10 @@ add` refuses a Pipeline that does not load with it.
 tracker Actions, so it runs for prompt Tickets and issue Tickets alike: plan
 (human, holds before the next Stage, `file PLAN.md` Artifact), implement
 (commits on the branch, keeping PLAN.md out of them), open-pr (`pr-exists`),
-and review (the repeating Stage, until the PR merges). Its Stages name no
-profile, so they run under `default_profile`. `laisso setup` reshapes it with
-the person: adding Stages, `tracker.transition` Actions for issue Tickets, and
-skills they already have installed. The worked examples in
+and review (the repeating Stage, until the PR merges). It has no Phases.
+Its Stages name no profile, so they run under `default_profile`. `laisso
+setup` reshapes it with the person: adding Stages, `tracker.transition`
+Actions for issue Tickets, and skills they already have installed. The worked examples in
 [examples](examples) name third-party skills (`grilling`, `to-spec`,
 `code-review` and so on); a Stage may name a skill only once it is installed
 for that Stage's Runner.
@@ -700,4 +791,4 @@ Ticket's branch starts at the head of the first Referenced PR in its repo.
 Its one headless Stage reviews the Referenced PRs, as its prompt describes,
 under `default_profile`, and writes the findings to `review-findings.md` in the worktree, its `file` Artifact.
 It has no tracker Actions and posts nothing to the PR: the human reads the
-findings and posts them.
+findings and posts them. Like `default.yaml`, it has no Phases.

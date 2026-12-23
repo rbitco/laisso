@@ -115,6 +115,7 @@ main; `npm i -g laisso@latest` goes back to the last release.
 - [Agent Profiles](docs/guide/profiles.md)
 - [Terminals and Take over](docs/guide/terminals.md)
 - [Budgets, Flags and concurrency](docs/guide/budgets.md)
+- [Phases: grouping a long Pipeline](docs/guide/phases.md)
 - [The Review loop](docs/guide/review-loop.md)
 - [Shutdown, restart and end of life](docs/guide/lifecycle.md)
 - [Events: watching Laisso from a script](docs/guide/events.md)
